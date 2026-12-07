@@ -25,3 +25,8 @@ __pycache__/
 *.sqlite
 *.ncu-rep
 bench/results/
+
+# macOS (QEmac): the local build, and the vendored macuda shim's build scripts (its own .gitignore keeps its outputs out)
+build-macuda/
+!third_party/intel-mac-cuda/vendor/macuda/cuda-shim/build/
+third_party/intel-mac-cuda/driver/

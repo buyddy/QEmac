@@ -1,7 +1,8 @@
 // The CUDA calls QEngine's Qwen4 engine makes beyond what the macuda shim (libtinycudart) and PolyStrata-mc's
 // macuda_compat.c provide. One card, one hardware queue: settings the shim has no use for are accepted and ignored,
 // stream-ordered allocation is the plain allocation, and the graph features the shim's recorded graphs do not have
-// (conditional nodes, capture into an existing graph) say "not supported": run with FLASH_GRAPH=0 until they exist.
+// (conditional nodes, capture into an existing graph) say "not supported", and QEngine takes its other path; its decode
+// graphs record and replay (multi-stream capture, resident replay with TINYNV_GRAPH_RESIDENT=1).
 #include <stdio.h>
 #include <string.h>
 #include <cuda.h>
