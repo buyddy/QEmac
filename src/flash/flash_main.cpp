@@ -296,7 +296,9 @@ int main(int argc, char** argv) {
     }
     printf("[%.1fs] tensors mapped, embed pinned\n", secs());
     NgramDev ngd{};
-    if (kdraft > 0) {  // n-gram table pinned + mapped for the device-side gather of the speculative step
+    // drafts: the n-gram table pinned + mapped for the device-side gather of the speculative step (or staged rows,
+    // FLASH_NGRAM_PIN=0); without drafts only FLASH_NGRAM_RAM gets here: the host's rows (prefill, decode) from memory
+    if (kdraft > 0 || env_int("FLASH_NGRAM_RAM", 0)) {
         uintptr_t lo = ~(uintptr_t)0, hi = 0;
         auto tens = [&](int i) -> const TensorInfo& {
             const std::string pe = "model.language_model.layers.1.ple.ple_embedding.";
@@ -311,7 +313,7 @@ int main(int argc, char** argv) {
         const size_t b = lo, e = hi;
         size_t foff = 0;
         const std::string fpath = st.file_of((const void*)b, &foff);
-        const bool pinned = env_int("FLASH_NGRAM_PIN", 1);  // 0: file mapping (HMM)
+        const bool pinned = kdraft > 0 && env_int("FLASH_NGRAM_PIN", 1);  // 0: file mapping (HMM)
         if (!pinned && (env_int("FLASH_NGRAM_RANDOM", 1)))  // random rows: no read-around
             madvise((void*)(b & ~(uintptr_t)4095), e - (b & ~(uintptr_t)4095), MADV_RANDOM);
         const bool ram = !pinned && !fpath.empty() && env_int("FLASH_NGRAM_RAM", 0);
@@ -322,10 +324,13 @@ int main(int argc, char** argv) {
             const char* h = pin + ((uintptr_t)tens(i).data - b);  // host gathers from the pinned copy
             void* dp = (void*)h;
             if (pinned) CUDA_CHECK(cudaHostGetDevicePointer(&dp, (void*)h, 0));
-            if (ng8) { ngd.q8[i] = (const uint8_t*)dp; ht.ngram8[i] = (const uint8_t*)h; }
-            else { ngd.shard[i] = (const bf16*)dp; ht.ngram[i] = (const bf16*)h; }
+            if (ng8) ht.ngram8[i] = (const uint8_t*)h;
+            else ht.ngram[i] = (const bf16*)h;
+            if (kdraft <= 0) continue;  // (no drafts: the device never gathers rows itself, ngd stays empty)
+            if (ng8) ngd.q8[i] = (const uint8_t*)dp;
+            else ngd.shard[i] = (const bf16*)dp;
         }
-        ngd.is8 = ng8;
+        ngd.is8 = kdraft > 0 && ng8;
         memcpy(ngd.mult, ht.mult, sizeof(ngd.mult));
         memcpy(ngd.vsz, ht.vsz, sizeof(ngd.vsz));
         memcpy(ngd.voff, ht.voff, sizeof(ngd.voff));

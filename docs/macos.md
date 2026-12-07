@@ -13,8 +13,8 @@ and the changes that made it work. Everything else about the engine is in QEngin
   from its driver kit (0.2.1 or later). Start the server with **`--client-dma-mib 2560`** (its LaunchAgent's
   arguments): QEngine pins up to about 2.4 GB of host memory (embedding, output-head rows, DFlash2 codebooks). With
   1536, the two-stage INT4 output head is refused and the engine uses its INT8 head, about 0.6 ms slower a token.
-- **Host RAM:** 64 GB recommended. Drafted decode reads rows of the 20.8 GB n-gram table from host memory every step
-  (see below).
+- **Host RAM:** 64 GB recommended. Prefill and drafted decode read rows of the 20.8 GB n-gram table from host memory
+  (see `FLASH_NGRAM_RAM` below).
 - **Build tools:** Docker Desktop (nvcc runs in the `nvidia/cuda:13.0.3-devel-ubuntu24.04` image, without network),
   Xcode's command-line tools, and an LLVM 20 toolchain with `clang`, `clang++` and `lib/libLLVMDemangle.a` (default
   location: `toolchain/llvm` next to this checkout; `MACUDA_CLANG` points `build.sh` at another `clang++`).
@@ -42,25 +42,19 @@ changes. `QE_JOBS` sets the number of parallel compiles (default 6).
 `flash_run_q35` is QEngine's command-line runner on token ids (`--ids @file` holds them separated by spaces). It needs
 the firmware server's socket in its environment.
 
-Without drafting (about 181 tok/s):
+The recommended setup drafts (DFlash2 by default, the MTP head where DFlash2 drafts are accepted less) with a
+215K-token context, the largest that keeps every expert in VRAM with drafting on (see [Context](#context)):
 
 ~~~sh
 env TINYNV_FW_SERVER=1 TINYNV_SOCKET=/tmp/tinygpu-fw.sock \
     FLASH_HCL2=0 TINYNV_SHORT_FIRST_CHAIN=32 TINYNV_GRAPH_RESIDENT=1 \
+    FLASH_NGRAM_PIN=0 FLASH_NGRAM_RAM=1 FLASH_MAX_SEQS=1 FLASH_GRAPH_MB=64 \
   build-macuda/flash_run_q35 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
-    --ids @prompt.ids --gen 1024 --ctx 8192 --dev 0 --k 0
+    --ids @prompt.ids --gen 1024 --ctx 220160 --dev 0 --k 3
 ~~~
 
-With drafting (DFlash2 by default, the MTP head where DFlash2 drafts are accepted less): add the n-gram settings and
-`--k 3`:
-
-~~~sh
-env TINYNV_FW_SERVER=1 TINYNV_SOCKET=/tmp/tinygpu-fw.sock \
-    FLASH_HCL2=0 TINYNV_SHORT_FIRST_CHAIN=32 TINYNV_GRAPH_RESIDENT=1 \
-    FLASH_NGRAM_PIN=0 FLASH_NGRAM_RAM=1 \
-  build-macuda/flash_run_q35 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
-    --ids @prompt.ids --gen 1024 --ctx 8192 --dev 0 --k 3
-~~~
+Without drafting: `--k 0` without `FLASH_NGRAM_PIN=0`; up to `--ctx 315392` (308K) then fits (about 181 tok/s at
+short context).
 
 The first test on a new machine is best run with the card's temperature and power in view
 (`tinygpu-fw-server --status`), one job at a time.
@@ -73,8 +67,10 @@ The first test on a new machine is best run with the card's temperature and powe
 | `TINYNV_GRAPH_RESIDENT` | `1` | the driver records each CUDA graph once and replays a whole decode step as one batch: 5.89 → 5.5 ms a token |
 | `TINYNV_SHORT_FIRST_CHAIN` | `32` | a short first chain of launches takes the descriptor upload off the token's critical path |
 | `FLASH_HCL2` | `0` | QEngine's side-stream L2 prefetch overlaps the main stream on Linux; the shim runs all streams in one queue, where it only adds time |
+| `FLASH_MAX_SEQS` | `1` | one conversation slot instead of 16: the 15 spare slots' recurrent state (about 117 MB each) is VRAM the context can use; `flash_run` serves one conversation |
+| `FLASH_GRAPH_MB` | `64` | VRAM kept for cached CUDA graphs (default 256 MB); the decode graphs use about 10 MB |
 | `FLASH_NGRAM_PIN` | `0` (drafting) | the GPU posts the n-gram row ids to a small mapped buffer and a host thread copies the rows, so the 20.8 GB table is not pinned (the server's pinned quota is a few GB) |
-| `FLASH_NGRAM_RAM` | `1` (drafting) | QEmac addition: the table is read once into ordinary host memory (about 19 s, 20.8 GB of RAM) so each step's rows are memory reads; through the file mapping, every new row is a page fault, which on exFAT (FSKit) took 2.7-4.5 ms of each step |
+| `FLASH_NGRAM_RAM` | `1` | QEmac addition: the table is read once into ordinary host memory (about 15-19 s, 20.8 GB of RAM) so the rows the host looks up are memory reads, for prefill (every prompt token) and for drafted steps. Through the file mapping every new row is a page fault: on exFAT (FSKit) a 10K-token prefill took 4.56 s instead of 1.42 s, and drafted steps lost 2.7-4.5 ms each |
 | `QE_COLL_TIMEOUT_MS` | default 20000 | QEngine's in-kernel wait limit; a lower value (5000) stops a stuck run sooner while testing |
 
 ## Speed
@@ -94,6 +90,18 @@ Drafted output matches the undrafted run for the first 193 tokens and then diffe
 computes the logits in a different order than one-row decode. Verification itself is unchanged, so the output
 distribution is the same, as on Linux.
 
+Prefill (`FLASH_NGRAM_RAM=1`, prompts cut from documentation and source code):
+
+| prompt | QEmac on macOS | QEngine on Linux (its docs, one card) |
+|---|---:|---:|
+| 10K tokens | 1.42 s (7,027 tok/s) | 0.95 s (10,890 tok/s) |
+| 90K tokens | 11.5 s (7,806 tok/s) | 9.33 s (9,774 tok/s) |
+| 190K tokens (drafting setup, `--ctx 221184`) | 25.5 s (7,445 tok/s) | - |
+| 300K tokens (no drafting, `--ctx 315392`) | 43.2 s (6,952 tok/s) | - |
+
+Decode deep in the context: 327 tok/s with drafting after the 190K-token prompt (3.66 tokens a step, 11.1 ms a step),
+152 tok/s without drafting after the 300K-token prompt (6.56 ms a token).
+
 How the undrafted speed got from 9.8 to 5.5 ms a token, in order (tokens identical in every run):
 
 | change | ms a token |
@@ -107,6 +115,25 @@ How the undrafted speed got from 9.8 to 5.5 ms a token, in order (tokens identic
 | multi-stream CUDA graphs | 5.89 |
 | resident graph replay | 5.48-5.52 |
 
+## Context
+
+The context is limited by VRAM: the KV cache (FP8) takes about 0.21 GB per 16K tokens, and the experts must stay on the
+card. Experts that do not fit are moved to pinned host memory, which the firmware server's pinned quota
+(`--client-dma-mib 2560`) refuses, so the start-up stops. Largest contexts that keep every expert in VRAM, with
+`FLASH_MAX_SEQS=1 FLASH_GRAPH_MB=64` and the default 256 MB margin (`FLASH_EC_MARGIN_MB`), each run with a real prompt:
+
+| mode | largest `--ctx` | free VRAM after load | one step larger |
+|---|---:|---:|---|
+| drafting (`--k 3`) | 221,184 (216K) | 0.33 GiB | 225,280: 0.05 GB of experts in host memory |
+| no drafting (`--k 0`) | 315,392 (308K) | 0.37 GiB | 327,680: 0.12 GB of experts in host memory |
+
+Drafting costs about 90K tokens of context, mostly the MTP head and its buffers, which DFlash2 needs too: MTP-only
+drafting (`FLASH_DFLASH=0`) does not get it back, and DFlash2's own window (`FLASH_DFLASH_B`, `FLASH_DFLASH_PTAP`) is
+about 50 MB. With QEngine's defaults (16 slots, 256 MB of graph room) drafting fits about 80K. Do not lower
+`FLASH_EC_MARGIN_MB` to win more: at 64 MB a launch ran out of VRAM, because the shim allocates some per-launch
+resources as they are needed. A larger pinned quota would allow longer contexts with some experts in host memory, at a
+cost in decode speed.
+
 ## What QEmac changes
 
 In this repository:
@@ -116,7 +143,7 @@ In this repository:
   `cudaHostGetDevicePointer` for it (`src/flash/flash.cu`, `flash.h`).
 - **AppleDouble files.** Model folders on exFAT carry `._*` files beside every file; the loader skips them
   (`src/flash/flash_capi.cpp`).
-- **`FLASH_NGRAM_RAM`** (`src/flash/flash_main.cpp`), above.
+- **`FLASH_NGRAM_RAM`** (`src/flash/flash_main.cpp`), above, with or without drafting.
 - **`FLASH_STEP_TIMES=<file>`** (`flash_main.cpp`): each decode step's host-timed ms, in order.
 - **The macOS build** (`tools/macuda/`): `devbuild.sh` (nvcc in Docker), `hostcc.sh` and `compile1.sh` (clang
   host-only with the fatbin embedded), `build.sh` (link) and `build_shim.sh`. `macuda_compat.c` (from PolyStrata-mc)

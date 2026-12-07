@@ -26,6 +26,8 @@ For requirements, build steps, run commands, settings and implementation notes, 
   each decode step as a CUDA graph, across QEngine's streams, and replays it as one batch.
 - **Drafts with DFlash2 and the MTP head: 369.6 tok/s** on a code prompt (1,024 tokens, 3.42 tokens a step), with the
   20.8 GB n-gram table in ordinary host memory instead of pinned.
+- **Holds a 215K-token context with drafting** (308K without), every expert in VRAM: a 190K-token prompt fills in
+  25.5 s and decode then runs at 327 tok/s.
 
 ## Speed
 
@@ -39,7 +41,8 @@ a 30-token code prompt, greedy, 1,024 generated tokens:
 | with drafting | **369.6 tok/s** (9.3 ms a step, 3.42 tokens a step) | 304.6 / 452.4 tok/s (narrative / code) |
 
 The Linux figures come from QEngine's server benchmark with its own prompts, so the drafted rows are not a
-like-for-like comparison. Details: [Speed](docs/macos.md#speed).
+like-for-like comparison. Prefill: 10K tokens in 1.42 s (Linux 0.95 s), 90K in 11.5 s (Linux 9.33 s). Details:
+[Speed](docs/macos.md#speed), [Context](docs/macos.md#context).
 
 ## Quick start
 
@@ -53,12 +56,12 @@ tools/macuda/build.sh
 
 env TINYNV_FW_SERVER=1 TINYNV_SOCKET=/tmp/tinygpu-fw.sock \
     FLASH_HCL2=0 TINYNV_SHORT_FIRST_CHAIN=32 TINYNV_GRAPH_RESIDENT=1 \
-    FLASH_NGRAM_PIN=0 FLASH_NGRAM_RAM=1 \
+    FLASH_NGRAM_PIN=0 FLASH_NGRAM_RAM=1 FLASH_MAX_SEQS=1 FLASH_GRAPH_MB=64 \
   build-macuda/flash_run_q35 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
-    --ids @prompt.ids --gen 1024 --ctx 8192 --dev 0 --k 3
+    --ids @prompt.ids --gen 1024 --ctx 220160 --dev 0 --k 3
 ~~~
 
-`--k 0` (and no `FLASH_NGRAM_*` settings) decodes without drafting.
+`--k 0` without `FLASH_NGRAM_PIN=0` decodes without drafting, with up to `--ctx 315392`.
 
 ## Not yet
 
