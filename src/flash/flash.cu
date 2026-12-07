@@ -11035,7 +11035,9 @@ void Worker::mm_init(int ns) {
 void Worker::set_image_table(const bf16* t) {
     CUDA_CHECK(cudaSetDevice(dev_));
     CUDA_CHECK(cudaStreamSynchronize(st_));
-    CUDA_CHECK(cudaMemcpyToSymbol(g_img, &t, sizeof t));
+    const bf16* d = nullptr;  // [macuda] (no UVA: the card's address of the mapped table differs from t)
+    if (t) CUDA_CHECK(cudaHostGetDevicePointer((void**)&d, (void*)t, 0));
+    CUDA_CHECK(cudaMemcpyToSymbol(g_img, &d, sizeof d));
 }
 void Worker::set_rope_slot(int s, int delta) {
     CUDA_CHECK(cudaSetDevice(dev_));

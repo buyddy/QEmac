@@ -73,6 +73,56 @@ The first test on a new machine is best run with the card's temperature and powe
 | `FLASH_NGRAM_RAM` | `1` | QEmac addition: the table is read once into ordinary host memory (about 15-19 s, 20.8 GB of RAM) so the rows the host looks up are memory reads, for prefill (every prompt token) and for drafted steps. Through the file mapping every new row is a page fault: on exFAT (FSKit) a 10K-token prefill took 4.56 s instead of 1.42 s, and drafted steps lost 2.7-4.5 ms each |
 | `QE_COLL_TIMEOUT_MS` | default 20000 | QEngine's in-kernel wait limit; a lower value (5000) stops a stuck run sooner while testing |
 
+## Server
+
+QEngine's Python server (`server/app.py`: the OpenAI- and Anthropic-compatible API, with monitoring on port 9393)
+runs on macOS without torch. It needs Python 3.10 and the packages in `requirements-macos.txt` (QEngine's
+`requirements.txt` without torch, `llguidance` and `nvidia-ml-py`):
+
+~~~sh
+python3.10 -m venv .venv
+.venv/bin/pip install -r requirements-macos.txt
+tools/macuda/serve.sh 8080 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine
+~~~
+
+`serve.sh PORT [arguments]` sets the shim settings of the table above, points the server at
+`build-macuda/libqflash_q35.dylib` (`QE_LIB`), and starts it on `127.0.0.1` with `--devices 0 --max-ctx 220160
+--mtp-k 3` (215K context, drafting). Arguments after the port go to `server/app.py` and win over these defaults. It
+checks for the engine library, the virtual environment and the firmware server's socket before it starts.
+Without `llguidance`, requests for structured output (`response_format` with a JSON schema) are refused with an
+error that says so; installing it into `.venv` should enable them (not tried on macOS).
+
+### Images on the Mac's GPU
+
+On Linux, QEngine encodes images with a torch vision tower on a CUDA card. On a Mac the tower runs on the Mac's own
+GPU through Metal instead, with **strata-vision** from PolyStrata-mc. The RTX 3090 keeps all of its memory for the
+language model, and its work stays the same:
+
+~~~sh
+tools/macuda/serve.sh 8080 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
+    --vision 1 --vision-device metal --vision-mmproj /path/to/Qwen4-35B-A3B.mmproj.gguf
+~~~
+
+| argument | default | meaning |
+|---|---|---|
+| `--vision-device metal` | | encode images with strata-vision on Metal (`server/vision_metal.py`) |
+| `--vision-mmproj` | `$QE_VISION_MMPROJ` | the model's vision projector as a GGUF file (llama.cpp's mmproj) |
+| `--vision-exe` | `$QE_VISION_EXE`, else `~/.local/polystrata-mc/bin/strata-vision` | the strata-vision program (PolyStrata-mc's installer puts it there) |
+| `--max-image-pixels` | 4194304 | larger images are scaled down; one token per 32×32 pixels |
+
+The projector must hold the same vision tower as the checkpoint. The Qwen4-35B-A3B mmproj in BF16 does: its tower,
+merger and position table are bit-identical to `model.visual.*` in checkpoint A's `base.safetensors`.
+
+strata-vision stays loaded as a helper process. At start it loads the tower (1.8 s) and warms up at the largest image
+size (about 20 s; the server is ready about 22 s later than without images). Each image is written to a temporary
+file and encoded by the helper, and the embeddings come back as BF16 rows. The server then places them in the prompt
+with the same M-RoPE positions QEngine computes on Linux. Encoded images are cached by content (hash of the bytes),
+so an image repeated in a conversation is encoded once. If the helper exits, the next image restarts it.
+
+Measured on a Radeon RX Vega 64 (Metal, 1.2 GB of its memory) with the RTX 3090 at its 300 W limit: a 1024×640 image
+(640 tokens) encoded in 1.45 s, the 683-token prompt prefilled at 1772 tokens/s, and the answer decoded at
+175 tokens/s.
+
 ## Speed
 
 One RTX 3090 (PCIe), QEngine 1.7.4 with the QEmac changes, checkpoint A, a 30-token code prompt, greedy, 1,024
@@ -150,6 +200,11 @@ In this repository:
   (`src/flash/flash_capi.cpp`).
 - **`FLASH_NGRAM_RAM`** (`src/flash/flash_main.cpp`), above, with or without drafting.
 - **`FLASH_STEP_TIMES=<file>`** (`flash_main.cpp`): each decode step's host-timed ms, in order.
+- **The image table** (`Worker::set_image_table`, `src/flash/flash.cu`): image embeddings sit in mapped host memory,
+  and the kernels now get the card's address of it from `cudaHostGetDevicePointer` (an image prompt hung before).
+- **The server on macOS** ([Server](#server)): `tools/macuda/serve.sh`, `requirements-macos.txt`, and the Metal
+  image encoder `server/vision_metal.py` (`--vision-device metal`, the new `--vision-mmproj` and `--vision-exe` in
+  `server/app.py`; `app.py` loads images without torch).
 - **The macOS build** (`tools/macuda/`): `devbuild.sh` (nvcc in Docker), `hostcc.sh` and `compile1.sh` (clang
   host-only with the fatbin embedded), `build.sh` (link) and `build_shim.sh`. `macuda_compat.c` (from PolyStrata-mc)
   and `qe_shim_extra.c` add the CUDA runtime and driver calls the shim lacks (`cudaPointerGetAttributes` reports the
@@ -170,8 +225,8 @@ intel-mac-cuda first):
 
 ## Limits
 
-- One card, `sm_86`, the Qwen4-35B-A3B engine (`flash_run_q35`, `libqflash_q35.dylib`). QEngine's Python server and
-  its other model engines have not been built or tried on macOS.
+- One card, `sm_86`, the Qwen4-35B-A3B engine (`flash_run_q35`, `libqflash_q35.dylib`, and QEngine's server on it).
+  QEngine's other model engines have not been built or tried on macOS.
 - All CUDA streams run in one queue, so work QEngine overlaps across streams on Linux runs one after another here.
   That is most of the remaining 0.4 ms a token to Linux.
 - CUDA graphs with conditional nodes are not supported by the shim.

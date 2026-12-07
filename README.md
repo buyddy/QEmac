@@ -80,10 +80,19 @@ env TINYNV_FW_SERVER=1 TINYNV_SOCKET=/tmp/tinygpu-fw.sock \
 
 `--k 0` without `FLASH_NGRAM_PIN=0` decodes without drafting, with up to `--ctx 315392`.
 
+The OpenAI- and Anthropic-compatible server, with images encoded on the Mac's GPU through Metal
+([details](docs/macos.md#server)):
+
+~~~sh
+python3.10 -m venv .venv && .venv/bin/pip install -r requirements-macos.txt
+tools/macuda/serve.sh 8080 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
+    --vision 1 --vision-device metal --vision-mmproj /path/to/Qwen4-35B-A3B.mmproj.gguf
+~~~
+
 ## Not yet
 
-- QEngine's Python server (the OpenAI- and Anthropic-compatible API) and its other model engines have not been built
-  or tried on macOS.
+- QEngine's other model engines have not been built or tried on macOS. Its Python server runs on the Qwen4-35B-A3B
+  engine, with images encoded on the Mac's GPU through Metal (see [docs/macos.md](docs/macos.md#server)).
 - One card only. Other RTX generations would need the device code built for their architecture.
 
 ## Credits and license

@@ -1,0 +1,13 @@
+# QEngine server (server/app.py) on macOS (QEmac), as tested with Python 3.10 on an Intel Mac.
+#   python3.10 -m venv .venv && .venv/bin/pip install -r requirements-macos.txt
+# The engine is build-macuda/libqflash_q35.dylib (tools/macuda/build.sh); Python loads it via ctypes.
+# Left out of requirements.txt's list: llguidance (structured output, response_format / json_schema), nvidia-ml-py
+# (NVIDIA's management library, absent on macOS) and torch (the CUDA vision encoder).
+fastapi==0.136.3
+uvicorn==0.49.0
+Jinja2==3.1.6
+tokenizers==0.22.2
+numpy>=2.2,<2.3            # numpy 2.3 needs Python 3.11
+rich==15.0.0               # server/qetop.py terminal monitor
+pillow==10.4.0             # image input
+safetensors==0.7.0

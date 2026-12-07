@@ -1367,7 +1367,16 @@ class Generator:
                   "presence_penalty %.2f" % (name, sd["temperature"], sd["top_p"], sd["top_k"], sd["min_p"], sd["presence_penalty"]),
                   flush=True)
         self.vision = None
-        if args.vision:  # before the engine, so that its KV cache planning sees the memory used
+        if args.vision and args.vision_device == "metal":  # [qemac-vision] macOS: the tower on a Metal GPU (vision_metal.py)
+            from vision_metal import MetalVisionEncoder
+            dev = "metal"
+            t0 = time.time()
+            self.vision = MetalVisionEncoder(args.model, args.vision_mmproj, args.vision_exe or None,
+                                             args.max_image_pixels)
+            self.vision_lock = threading.Lock()
+            print(f"vision encoder on Metal (strata-vision, {self.vision.info}) in {time.time() - t0:.1f}s "
+                  f"(max {args.max_image_pixels / 1e6:.1f} MPix per image)", flush=True)
+        elif args.vision:  # before the engine, so that its KV cache planning sees the memory used
             from vision import VisionEncoder
             dev = args.vision_device or f"cuda:{len(args.devices.split(',')) - 1}"
             t0 = time.time()
@@ -1805,7 +1814,10 @@ class Generator:
                         pass
             ids.label, ids.agent, ids.guard = label, info, guard
             if images:
-                from vision import load_image_bytes
+                try:
+                    from vision import load_image_bytes
+                except ImportError:  # [qemac-vision] no torch (macOS, the Metal encoder): the same function there
+                    from vision_metal import load_image_bytes
                 t0 = time.time()
                 try:
                     raw[:] = raw or [load_image_bytes(s) for s in images]
@@ -5230,7 +5242,14 @@ def parse_args(argv=None):
                     help="1: load the vision encoder (images in prompts; 27B: ~1.3 GB on one GPU, less KV cache; "
                          "Flash-Next: ~0.6 GB, weights streamed from host RAM; Qwen4-35B-A3B: weights in pinned host "
                          "RAM, ~0.9 GB, device memory only while an image is encoded, lent by the engine)")
-    ap.add_argument("--vision-device", default="", help="torch device of the encoder (default: last GPU)")
+    ap.add_argument("--vision-device", default="",
+                    help="torch device of the encoder (default: last GPU); metal: the tower on a Metal GPU through "
+                         "strata-vision (macOS, QEmac; needs --vision-mmproj)")
+    ap.add_argument("--vision-mmproj", default=env_str("QE_VISION_MMPROJ"),
+                    help="--vision-device metal: the model's projector file (mmproj GGUF); default $QE_VISION_MMPROJ")
+    ap.add_argument("--vision-exe", default=env_str("QE_VISION_EXE"),
+                    help="--vision-device metal: the strata-vision program (default $QE_VISION_EXE, else "
+                         "~/.local/polystrata-mc/bin/strata-vision)")
     ap.add_argument("--max-image-pixels", type=int, default=4 * 1024 * 1024,
                     help="larger images are downscaled (1 token per 32x32 pixels)")
     ap.add_argument("--prefill-chunk", type=int, default=None,
