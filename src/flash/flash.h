@@ -1995,8 +1995,9 @@ private:  // block unions of the prefill attention row groups (flash_pfq.cuh k_q
     // of the top h4r_ from mapped pinned host rows (same permuted row order as lm_), FLASH_HEAD4R=R (0: the INT8 head)
     W4 lm4_;
     bf16* h4host_ = nullptr;
+    const bf16* h4dev_ = nullptr;  // [macuda] h4host_ as the card addresses it (cudaHostGetDevicePointer: not the host address without UVA)
 public:
-    void free_head_host() { if (h4host_) { cudaFreeHost(h4host_); h4host_ = nullptr; } }  // [q35-rev-m4] (qe_destroy)
+    void free_head_host() { if (h4host_) { cudaFreeHost(h4host_); h4host_ = nullptr; h4dev_ = nullptr; } }  // [q35-rev-m4] (qe_destroy)
 private:
     H4Ws h4ws_{};
     int h4r_ = 0;

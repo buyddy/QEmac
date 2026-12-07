@@ -2,6 +2,7 @@
  * entry points needed by PolyStrata on macOS x86_64 via intel-mac-cuda (macuda).
  */
 #include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include <cuda.h>
@@ -32,6 +33,7 @@
 extern int tinycudart_host_owns(const void *p);
 extern int tinycudart_device_owns(const void *p);
 extern int tinycudart_host_mapped(const void *p);
+extern int tinycudart_host_devptr(const void *p, uint64_t *dev);   /* mapped host memory: its GPU address */
 extern tinynv_device_t tinycudart_device(void);
 extern int tinycudart_lookup_var(const void *hostVar, tinynv_module_t *mod_out,
                                  const char **name_out, size_t *size_out);
@@ -139,7 +141,14 @@ cudaError_t cudaPointerGetAttributes(struct cudaPointerAttributes *attributes, c
     tinycudart_set_error(cudaSuccess);
     return cudaSuccess;
   }
-  if (tinycudart_host_owns(ptr)) {
+  uint64_t mdev = 0;
+  if (tinycudart_host_devptr(ptr, &mdev) == 0) {
+    // mapped pinned memory (cudaHostAllocMapped, cudaHostRegister): host memory with a GPU address of its own
+    attributes->type = cudaMemoryTypeHost;
+    attributes->device = 0;
+    attributes->hostPointer = (void *)ptr;
+    attributes->devicePointer = (void *)(uintptr_t)mdev;
+  } else if (tinycudart_host_owns(ptr)) {
     attributes->type = cudaMemoryTypeHost;
     attributes->device = 0;
     attributes->hostPointer = (void *)ptr;
@@ -163,12 +172,14 @@ static cudaError_t resolve_symbol(const void *symbol, tinynv_devptr_t *va_out, s
   const char *name = NULL;
   size_t sz = 0;
   if (tinycudart_lookup_var(symbol, &mod, &name, &sz) != 0) {
+    fprintf(stderr, "[macuda] symbol %p was never registered with __cudaRegisterVar\n", symbol);
     tinycudart_set_error(cudaErrorInvalidSymbol);
     return cudaErrorInvalidSymbol;
   }
   tinynv_devptr_t va = 0;
   size_t got_sz = 0;
   if (tinynv_get_global(mod, name, &va, &got_sz) != TINYNV_OK) {
+    fprintf(stderr, "[macuda] symbol '%s' not found in its module: %s\n", name, tinynv_last_error());
     tinycudart_set_error(cudaErrorInvalidSymbol);
     return cudaErrorInvalidSymbol;
   }

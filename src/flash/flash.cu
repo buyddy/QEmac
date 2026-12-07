@@ -1766,6 +1766,7 @@ void Worker::load(const SafeTensors& st, const HostTables& ht, const SafeTensors
                 fprintf(stderr, "[flash] verify head: no pinned memory for the bf16 rescore rows: INT8 head\n");
             } else {
                 for (int i = 0; i < nv; i++) memcpy(h4host_ + (size_t)i * H, lm + (size_t)rows[i] * H, (size_t)H * 2);
+                CUDA_CHECK(cudaHostGetDevicePointer((void**)&h4dev_, h4host_, 0));  // [macuda] (no UVA: a different address)
                 int32_t* tq = nullptr;
                 bf16* ts = nullptr;
                 {  // [q4-i59 M2] a D3 C worker's load: out of memory here falls back to plain TP2 like dalloc (nothing kept)
@@ -1780,7 +1781,7 @@ void Worker::load(const SafeTensors& st, const HostTables& ht, const SafeTensors
                     }
                     CUDA_CHECK(r);
                 }
-                quantize_w4_rtn(h4host_, nv, H, tq, ts, st_);  // (reads the mapped pinned rows over the bus, once)
+                quantize_w4_rtn(h4dev_, nv, H, tq, ts, st_);  // (reads the mapped pinned rows over the bus, once)
                 lm4_.n = nv;
                 lm4_.k = H;
                 try {
@@ -7597,7 +7598,7 @@ void Worker::h4_cand(int m, const int* banrows) {
     mask_rows_apply(m, nv, lmap_);
     ban_apply(m, nv, banrows);
     h4_select(logits_, nv, m, kH4MaxR, h4ws_, st_);
-    h4_rescore_bf16(h4host_, x_, H, m, kH4MaxR, h4ws_, st_);
+    h4_rescore_bf16(h4dev_, x_, H, m, kH4MaxR, h4ws_, st_);
     if (lpb_) lp_done(m, nv, lmap_, &h4ws_, kH4MaxR);  // (review L1: the rescored candidates' exact values)
     h4_topk(h4ws_, m, kH4MaxR, ~0ull, kH4MaxR, 0, cand_, st_);  // exact values sorted, ids = local rows
     KCHK("head4r sample");
@@ -7922,7 +7923,7 @@ void Worker::head(int m, int* dst, bool draft) {  // lm_head (vocab slice) + dis
         mask_rows_apply(m, nv, map);
         ban_apply(m, nv, ban_rows_);
         h4_select(logits_, nv, m, R, h4ws_, st_);
-        h4_rescore_bf16(h4host_, x_, H, m, R, h4ws_, st_);
+        h4_rescore_bf16(h4dev_, x_, H, m, R, h4ws_, st_);
         // (review L1) the reported values of the rescored candidates: their exact values (the emitted greedy token's)
         if (lpb_) lp_done(m, nv, map, &h4ws_, R);
         h4_scatter(h4ws_, m, R, logits_, nv, st_);  // (logits_ = the exact values at the candidates: TF / KL tools)

@@ -2701,7 +2701,7 @@ struct FE {
         if (DIR* d = opendir(model.c_str())) {
             while (dirent* de = readdir(d)) {
                 const std::string n = de->d_name;
-                if (n.size() > 12 && n.compare(n.size() - 12, 12, ".safetensors") == 0) files.push_back(n);
+                if (n.size() > 12 && n.rfind("._", 0) != 0 && n.compare(n.size() - 12, 12, ".safetensors") == 0) files.push_back(n);
             }
             closedir(d);
         }
@@ -4044,7 +4044,7 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
             else if (DIR* d = opendir(model_dir)) {
                 for (dirent* de; (de = readdir(d));) {
                     const std::string n = de->d_name;
-                    if (n.size() > 12 && n.substr(n.size() - 12) == ".safetensors" && n.rfind("mtp", 0) != 0) pst.open(std::string(model_dir) + "/" + n);
+                    if (n.size() > 12 && n.rfind("._", 0) != 0 && n.substr(n.size() - 12) == ".safetensors" && n.rfind("mtp", 0) != 0) pst.open(std::string(model_dir) + "/" + n);
                 }
                 closedir(d);
             }
@@ -4253,7 +4253,7 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
         if (!d) { fprintf(stderr, "qflash: cannot open %s\n", model_dir); delete e; return nullptr; }
         for (dirent* de; (de = readdir(d));) {
             std::string n = de->d_name;
-            if (n.size() > 12 && n.substr(n.size() - 12) == ".safetensors" && n.rfind("mtp", 0) != 0) e->st.open(model + "/" + n);
+            if (n.size() > 12 && n.rfind("._", 0) != 0 && n.substr(n.size() - 12) == ".safetensors" && n.rfind("mtp", 0) != 0) e->st.open(model + "/" + n);
         }
         closedir(d);
     }

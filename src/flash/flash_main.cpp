@@ -234,7 +234,7 @@ int main(int argc, char** argv) {
         DIR* d = opendir(model.c_str());
         for (dirent* e; (e = readdir(d));) {
             std::string n = e->d_name;
-            if (n.size() > 12 && n.substr(n.size() - 12) == ".safetensors" && n.rfind("mtp", 0) != 0) st.open(model + "/" + n);
+            if (n.size() > 12 && n.rfind("._", 0) != 0 && n.substr(n.size() - 12) == ".safetensors" && n.rfind("mtp", 0) != 0) st.open(model + "/" + n);
         }
         closedir(d);
     }
@@ -1612,6 +1612,9 @@ int main(int argc, char** argv) {
     for (int t : gen_toks) printf(" %d", t);
     printf("\n");
     if (!dt.empty()) {
+        if (const char* fn = env_str("FLASH_STEP_TIMES")) {  // [macuda] every decode step's host-timed ms, in order
+            if (FILE* f = fopen(fn, "w")) { for (double x : dt) fprintf(f, "%.3f\n", x * 1e3); fclose(f); }
+        }
         std::sort(dt.begin(), dt.end());
         double mean = 0;
         for (double x : dt) mean += x;
