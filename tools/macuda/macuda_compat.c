@@ -35,6 +35,8 @@ extern int tinycudart_device_owns(const void *p);
 extern int tinycudart_host_mapped(const void *p);
 extern int tinycudart_host_devptr(const void *p, uint64_t *dev);   /* mapped host memory: its GPU address */
 extern tinynv_device_t tinycudart_device(void);
+extern int tinycudart_device_of(const void *p);      /* the card a device address is on, -1 for none */
+extern int tinycudart_current_device(void);
 extern int tinycudart_lookup_var(const void *hostVar, tinynv_module_t *mod_out,
                                  const char **name_out, size_t *size_out);
 extern void tinycudart_set_error(int e);
@@ -105,7 +107,15 @@ cudaError_t cudaDeviceGetP2PAttribute(int *value, enum cudaDeviceP2PAttr attr, i
 }
 
 cudaError_t cudaMemcpyPeer(void *dst, int dstDevice, const void *src, int srcDevice, size_t count) {
-  return cudaMemcpyPeerAsync(dst, dstDevice, src, srcDevice, count, NULL);
+  cudaError_t e = cudaMemcpyPeerAsync(dst, dstDevice, src, srcDevice, count, NULL);
+  if (e != cudaSuccess) return e;
+  /* synchronous: the upload on the destination card has landed when this returns */
+  int prev = 0;
+  cudaGetDevice(&prev);
+  if (prev != dstDevice) cudaSetDevice(dstDevice);
+  e = cudaDeviceSynchronize();
+  if (prev != dstDevice) cudaSetDevice(prev);
+  return e;
 }
 
 /* --- Memory & Symbols --- */
@@ -145,12 +155,12 @@ cudaError_t cudaPointerGetAttributes(struct cudaPointerAttributes *attributes, c
   if (tinycudart_host_devptr(ptr, &mdev) == 0) {
     // mapped pinned memory (cudaHostAllocMapped, cudaHostRegister): host memory with a GPU address of its own
     attributes->type = cudaMemoryTypeHost;
-    attributes->device = 0;
+    attributes->device = tinycudart_current_device();
     attributes->hostPointer = (void *)ptr;
     attributes->devicePointer = (void *)(uintptr_t)mdev;
   } else if (tinycudart_host_owns(ptr)) {
     attributes->type = cudaMemoryTypeHost;
-    attributes->device = 0;
+    attributes->device = tinycudart_current_device();
     attributes->hostPointer = (void *)ptr;
   } else if (!tinycudart_device_owns(ptr) && tinycudart_host_mapped(ptr)) {
     // pageable host memory (malloc, posix_memalign, a mapped file): not the card's. Calling it device memory sent
@@ -160,7 +170,7 @@ cudaError_t cudaPointerGetAttributes(struct cudaPointerAttributes *attributes, c
     attributes->hostPointer = (void *)ptr;
   } else {
     attributes->type = cudaMemoryTypeDevice;
-    attributes->device = 0;
+    { int owner = tinycudart_device_of(ptr); attributes->device = owner >= 0 ? owner : tinycudart_current_device(); }
     attributes->devicePointer = (void *)ptr;
   }
   tinycudart_set_error(cudaSuccess);
@@ -178,7 +188,8 @@ static cudaError_t resolve_symbol(const void *symbol, tinynv_devptr_t *va_out, s
   }
   tinynv_devptr_t va = 0;
   size_t got_sz = 0;
-  if (tinynv_get_global(mod, name, &va, &got_sz) != TINYNV_OK) {
+  /* the current card's copy: each card has its own __device__ data */
+  if (tinynv_get_global_on(tinycudart_device(), mod, name, &va, &got_sz) != TINYNV_OK) {
     fprintf(stderr, "[macuda] symbol '%s' not found in its module: %s\n", name, tinynv_last_error());
     tinycudart_set_error(cudaErrorInvalidSymbol);
     return cudaErrorInvalidSymbol;
