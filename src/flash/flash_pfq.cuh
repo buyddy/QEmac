@@ -990,16 +990,16 @@ template <int TA>
 __global__ void __launch_bounds__(256, 1) k_rows_qt(const uint4* __restrict__ wq, const bf16* __restrict__ ws, int K, int N,
                                                    const int8_t* __restrict__ xq, const float2* __restrict__ xsc,
                                                    float* __restrict__ y, int ldy, int m) {
-    extern __shared__ __align__(16) unsigned char rq_smem[];
+    extern __shared__ __align__(16) unsigned char rq_sbuf[];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
     const int wn = warp & 1, wt = warp >> 1;
     constexpr int NB = 32 * TA;
     constexpr size_t STG = rq_stage<TA>();
     const int t0 = blockIdx.x * RQ_TB, nb0 = blockIdx.y * (NB / 16);  // first token, first tile
     const int ntile = N >> 4, nks = K >> 7, gl = K >> 5;                 // tiles, stages, k32 blocks per tile
-    auto sw_ = [&](int b) { return rq_smem + b * STG; };
-    auto sx_ = [&](int b) { return rq_smem + b * STG + NB * 128; };
-    auto ss_ = [&](int b) { return reinterpret_cast<float2*>(rq_smem + b * STG + NB * 128 + RQ_TB * 128); };
+    auto sw_ = [&](int b) { return rq_sbuf + b * STG; };
+    auto sx_ = [&](int b) { return rq_sbuf + b * STG + NB * 128; };
+    auto ss_ = [&](int b) { return reinterpret_cast<float2*>(rq_sbuf + b * STG + NB * 128 + RQ_TB * 128); };
     auto stage = [&](int ks) {
         const int b = ks % RQ_NST;
         // weights: 2 TA tiles x 128 pieces of 16 B (tile-major, as in global); 256 TA pieces, TA per thread
@@ -1139,12 +1139,12 @@ __global__ void __launch_bounds__(256, 1) k_rows_qm(const uint4* __restrict__ wq
                                                    const int8_t* __restrict__ xq, const float2* __restrict__ xsc,
                                                    float* __restrict__ y, int ldy, int m) {
     constexpr int TA = 4, NB = 128, NST = RM_NST;
-    extern __shared__ __align__(16) unsigned char rq_smem[];
+    extern __shared__ __align__(16) unsigned char rq_sbuf[];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
     const int wn = warp & 1, wt = warp >> 1;
     const int t0 = blockIdx.x * RQ_TB, nb0 = blockIdx.y * (NB / 16);
     const int ntile = N >> 4, nks = K >> 7, gl = K >> 5;
-    const unsigned sm0 = (unsigned)__cvta_generic_to_shared(rq_smem);
+    const unsigned sm0 = (unsigned)__cvta_generic_to_shared(rq_sbuf);
     const unsigned wss0 = sm0 + NST * RM_STAGE;     // weight scales [NST][8 tiles][16]
     const unsigned bar0 = wss0 + NST * RM_WSS;      // full[NST], empty[NST]
     if (threadIdx.x == 0)
@@ -1222,7 +1222,7 @@ __global__ void __launch_bounds__(256, 1) k_rows_qm(const uint4* __restrict__ wq
         }
         rm_wait(bar0 + 8 * b, (ks / NST) & 1, NSL);
         uint32_t ci[TA][4][4];
-        const unsigned char* wsm = rq_smem + b * RM_STAGE;
+        const unsigned char* wsm = rq_sbuf + b * RM_STAGE;
         const unsigned char* xsm = wsm + NB * 128;
 #pragma unroll
         for (int cp = 0; cp < 2; cp++) {
@@ -1255,7 +1255,7 @@ __global__ void __launch_bounds__(256, 1) k_rows_qm(const uint4* __restrict__ wq
         }
         const float* ssm = reinterpret_cast<const float*>(xsm + RQ_TB * 128);
         if (V == 2) {
-            const bf16* wsm2 = reinterpret_cast<const bf16*>(rq_smem + NST * RM_STAGE + b * RM_WSS);
+            const bf16* wsm2 = reinterpret_cast<const bf16*>(rq_sbuf + NST * RM_STAGE + b * RM_WSS);
 #pragma unroll
             for (int a = 0; a < TA; a++) {
                 sw0[a] = __bfloat162float(wsm2[(TA * wn + a) * 16 + g]);

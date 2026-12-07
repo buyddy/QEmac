@@ -209,6 +209,7 @@ void numa_place(void* p, size_t n, const std::vector<int>& want) {
             fprintf(stderr, "[comm] NUMA: the GPUs' nodes are unknown (sysfs numa_node -1): host buffers interleaved over "
                             "nodes %s; QE_NUMA sets them\n", s.c_str());
     }
+#ifndef __APPLE__  // [mac] no mbind (and one NUMA node): default placement
     unsigned long mask[2] = {0, 0};
     for (int x : nodes)
         if (x >= 0 && x < 128) mask[x / 64] |= 1ul << (x % 64);
@@ -219,6 +220,7 @@ void numa_place(void* p, size_t n, const std::vector<int>& want) {
     const uintptr_t a = (uintptr_t)p & ~(uintptr_t)(pg - 1), e = (uintptr_t)p + n;
     if (syscall(SYS_mbind, (void*)a, (unsigned long)(e - a), mode, mask, 129ul, 0u) != 0)
         fprintf(stderr, "[comm] NUMA: mbind of %.1f MB failed (%s), default placement\n", n / 1e6, strerror(errno));
+#endif
 }
 
 const char* comm_path_name(int xfer) {

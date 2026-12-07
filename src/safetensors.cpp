@@ -100,6 +100,9 @@ long long meminfo_cached() {
 #ifdef _WIN32  // [win] no /proc: the system file cache from GetPerformanceInfo
     return (long long)qe_win_meminfo_kb("Cached") * 1024;
 #endif
+#ifdef __APPLE__  // [mac] no /proc: file-backed pages from the Mach VM statistics
+    return (long long)qe_mac_meminfo_kb("Cached") * 1024;
+#endif
     FILE* f = fopen("/proc/meminfo", "r");
     if (!f) return -1;
     char line[256];
