@@ -44,6 +44,23 @@ The Linux figures come from QEngine's server benchmark with its own prompts, so 
 like-for-like comparison. Prefill: 10K tokens in 1.42 s (Linux 0.95 s), 90K in 11.5 s (Linux 9.33 s). Details:
 [Speed](docs/macos.md#speed), [Context](docs/macos.md#context).
 
+## Long-context benchmark
+
+The standard setup is the 215K context above, with the firmware server at `--client-dma-mib 2560`. Longer contexts
+run too: the KV cache then pushes some experts out of VRAM into pinned host memory. For this test the server ran with
+`--client-dma-mib 16384`. Same command and settings, drafting on (`--k 3`), 512 generated tokens, prompts of
+non-repeating QEmac source and docs:
+
+| context | prompt | experts in host memory | prefill | drafted decode | step median / p90 |
+|---|---:|---:|---:|---:|---:|
+| 215K (`--ctx 220160`) | 190K tokens | none | 25.5 s | **327 tok/s** | |
+| 512K (`--ctx 524288`) | 500K tokens | 4.33 GB | 115 s | **78.8 tok/s** | 25.5 / 97 ms |
+| 1M (`--ctx 1048576`) | 1.04M tokens | 11.58 GB | 455 s | **35.7 tok/s** | 99 / 169 ms |
+
+Decode at 512K and 1M is bounded by fetching cold experts over PCIe (about 213 and 1,570 expert groups a step), not
+by attention; drafting still takes about 4 tokens a step. Both runs were clean (no faults, peak 74 °C). The firmware
+server keeps the pinned memory after the run ends, so restart it, or go back to 2560, afterwards.
+
 ## Quick start
 
 Install intel-mac-cuda's driver kit first, with its firmware server started with `--client-dma-mib 2560`. Then, from

@@ -131,8 +131,13 @@ Drafting costs about 90K tokens of context, mostly the MTP head and its buffers,
 drafting (`FLASH_DFLASH=0`) does not get it back, and DFlash2's own window (`FLASH_DFLASH_B`, `FLASH_DFLASH_PTAP`) is
 about 50 MB. With QEngine's defaults (16 slots, 256 MB of graph room) drafting fits about 80K. Do not lower
 `FLASH_EC_MARGIN_MB` to win more: at 64 MB a launch ran out of VRAM, because the shim allocates some per-launch
-resources as they are needed. A larger pinned quota would allow longer contexts with some experts in host memory, at a
-cost in decode speed.
+resources as they are needed.
+
+A larger pinned quota allows longer contexts with some experts in host memory, at a cost in decode speed. With
+`--client-dma-mib 16384` and drafting, 512K (`--ctx 524288`, 4.33 GB of experts in host memory) prefills 500K tokens
+in 115 s and decodes at 78.8 tok/s; 1M (`--ctx 1048576`, 11.58 GB) prefills 1.04M tokens in 455 s and decodes at
+35.7 tok/s. See the [long-context benchmark](../README.md#long-context-benchmark). The firmware server keeps that
+pinned memory until it restarts.
 
 ## What QEmac changes
 
