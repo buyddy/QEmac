@@ -4,6 +4,7 @@
 #include "../env.h"
 #include "ngram_ahead.h"
 #include <sys/mman.h>
+#include <fcntl.h>
 #include <cuda_profiler_api.h>
 // flash_run: load Qwen3.8-Flash-Next (qengine INT4 checkpoint) on 2 to 4 GPUs (TP; 4: opt-in), run a prompt and greedy decode.
 //   flash_run [--model DIR] [--dev 0,1,2] [--ctx 262144] [--w 176,160,176] --ids 1,2,3 [--gen 16] [--logits out.bin]
@@ -32,6 +33,32 @@
 
 using namespace flash;
 
+// [macuda] FLASH_NGRAM_RAM=1 with FLASH_NGRAM_PIN=0: the n-gram table is read once into ordinary (unpinned) host memory,
+// so the staged rows the host thread copies for every decode step are memory reads. Through the file mapping each new row
+// is a page fault, and on macOS with the model on exFAT (FSKit) those cost 2.7-4.5 ms per step's ~90 rows, with the GPU
+// waiting in k_ngram_handoff all that time. Costs the table's size in host RAM (as the pinned table does on Linux).
+static char* load_host_file(const std::string& path, size_t off, size_t n, int threads) {
+    char* p = (char*)mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    CHECK(p != (char*)MAP_FAILED, "FLASH_NGRAM_RAM: no %.1f GB of host memory for the n-gram table", n / 1e9);
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    CHECK(fd >= 0, "FLASH_NGRAM_RAM: cannot open %s", path.c_str());
+    std::atomic<bool> bad{false};
+    std::vector<std::thread> th;
+    for (int t = 0; t < threads; t++)
+        th.emplace_back([&, t] {
+            const size_t a = n * t / threads, b = n * (t + 1) / threads;
+            for (size_t o = a; o < b && !bad;) {
+                const ssize_t r = pread(fd, p + o, std::min<size_t>(b - o, (size_t)64 << 20), (off_t)(off + o));
+                if (r < 0 && errno == EINTR) continue;
+                if (r <= 0) { bad = true; break; }
+                o += (size_t)r;
+            }
+        });
+    for (auto& x : th) x.join();
+    ::close(fd);
+    CHECK(!bad, "FLASH_NGRAM_RAM: read of %s failed", path.c_str());
+    return p;
+}
 static std::vector<std::string> split(const std::string& s, char c) {
     std::vector<std::string> v;
     std::string cur;
@@ -287,7 +314,9 @@ int main(int argc, char** argv) {
         const bool pinned = env_int("FLASH_NGRAM_PIN", 1);  // 0: file mapping (HMM)
         if (!pinned && (env_int("FLASH_NGRAM_RANDOM", 1)))  // random rows: no read-around
             madvise((void*)(b & ~(uintptr_t)4095), e - (b & ~(uintptr_t)4095), MADV_RANDOM);
-        char* pin = !pinned ? (char*)b
+        const bool ram = !pinned && !fpath.empty() && env_int("FLASH_NGRAM_RAM", 0);
+        char* pin = ram ? load_host_file(fpath, foff, e - b, 8)
+                  : !pinned ? (char*)b
                   : fpath.empty() ? pin_host((const void*)b, e - b, 32, true) : pin_host_file(fpath, foff, e - b, (const void*)b);
         for (int i = 0; i < 128; i++) {
             const char* h = pin + ((uintptr_t)tens(i).data - b);  // host gathers from the pinned copy
@@ -300,7 +329,7 @@ int main(int argc, char** argv) {
         memcpy(ngd.mult, ht.mult, sizeof(ngd.mult));
         memcpy(ngd.vsz, ht.vsz, sizeof(ngd.vsz));
         memcpy(ngd.voff, ht.voff, sizeof(ngd.voff));
-        printf("[%.1fs] n-gram table pinned (%.1f GB)\n", secs(), (e - b) / 1e9);
+        printf("[%.1fs] n-gram table %s (%.1f GB)\n", secs(), pinned ? "pinned" : ram ? "read into host memory" : "mapped from its file", (e - b) / 1e9);
     }
     Comm comm{};
     std::vector<Plan> plans;
