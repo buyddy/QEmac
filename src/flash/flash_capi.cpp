@@ -22,6 +22,7 @@
 #include <limits.h>
 #include <cuda_profiler_api.h>
 #include <sys/mman.h>
+#include <fcntl.h>
 #include <malloc.h>
 #include <unistd.h>
 
@@ -65,6 +66,32 @@
 #include "../gpu_diag.h"
 
 using namespace flash;
+
+// [macuda] FLASH_NGRAM_RAM=1: the n-gram table's bytes read once into ordinary (unpinned) host memory, so the rows the host
+// stages for each step (and prefill's rows) are memory reads instead of page faults on the file mapping (flash_main.cpp has
+// the same for flash_run). nullptr when the memory or the read fails (the caller keeps the file mapping).
+static char* read_host_copy(const std::string& path, size_t off, size_t n, int threads) {
+    char* p = (char*)mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == (char*)MAP_FAILED) return nullptr;
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    if (fd < 0) { munmap(p, n); return nullptr; }
+    std::atomic<bool> bad{false};
+    std::vector<std::thread> th;
+    for (int t = 0; t < threads; t++)
+        th.emplace_back([&, t] {
+            const size_t a = n * t / threads, b = n * (t + 1) / threads;
+            for (size_t o = a; o < b && !bad;) {
+                const ssize_t r = pread(fd, p + o, std::min<size_t>(b - o, (size_t)64 << 20), (off_t)(off + o));
+                if (r < 0 && errno == EINTR) continue;
+                if (r <= 0) { bad = true; break; }
+                o += (size_t)r;
+            }
+        });
+    for (auto& x : th) x.join();
+    ::close(fd);
+    if (bad) { munmap(p, n); return nullptr; }
+    return p;
+}
 
 namespace {
 std::vector<std::string> split(const std::string& s, char c) {
@@ -541,6 +568,8 @@ struct FE {
     std::vector<const char*> ng_map;
     const char* ng_pin = nullptr;
     size_t ng_pin_bytes = 0;
+    bool ng_ram_mode = false;  // [macuda] FLASH_NGRAM_RAM=1: a table the plan would pin is copied into ordinary host RAM
+    bool ng_in_ram = false;    // (the copy was made; kept to process exit, like the GPU memory)
     std::thread ng_unpin_th;
     std::atomic<bool> ng_unpin_stop{false};
     std::atomic<int> ng_unpin_state{0};  // 0 pinned / never, 1 the copy is being given back, 2 given back
@@ -4340,6 +4369,12 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
         }
         in.ngram = (double)(hi - lo);
         in.ngram_user = env_set("FLASH_NGRAM_PIN") ? (env_int("FLASH_NGRAM_PIN", 1) ? 1 : 0) : -1;
+        // [macuda] FLASH_NGRAM_RAM=1 (INT8 table; FLASH_NGRAM_PIN unset or 0): the plan decides as it would for pinning (the
+        // table counted in full, the archive and prefixes get what is left), and where it would pin, the table is read into
+        // ordinary host memory instead (macOS: the pinned quota is a few GB, and through the file mapping on exFAT every new
+        // row is a page fault: 2.7-4.5 ms per drafted step). Where it does not fit, the page cache as before.
+        e->ng_ram_mode = ng8 && env_int("FLASH_NGRAM_RAM", 0) && in.ngram_user != 1;
+        if (e->ng_ram_mode) in.ngram_user = -1;
         in.ngram_can_map = ng8 || env_int("FLASH_NGRAM_HMM", 0);  // (staged rows need the INT8 table; BF16 only through HMM)
         in.arch_def = 48e9;
         in.pref_def = 8e9;
@@ -4443,7 +4478,17 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
             pinned = false;
             e->ng_pinned = false;
         }
-        if (!pinned) {
+        // [macuda] FLASH_NGRAM_RAM: the room was checked above as for the pinned table; read it into host memory instead
+        char* ram = nullptr;
+        if (pinned && e->ng_ram_mode && !shm_have) {
+            ram = fpath.empty() ? nullptr : read_host_copy(fpath, foff, hi - lo, 8);
+            if (!ram) fprintf(stderr, "[qflash] FLASH_NGRAM_RAM: the n-gram table could not be read into host memory; read from "
+                              "the page cache instead\n");
+            pinned = false;
+            e->ng_pinned = false;
+            e->ng_in_ram = ram != nullptr;
+        }
+        if (!pinned && !ram) {
             // (the staged rows need no HMM: only FLASH_NGRAM_HMM=1, where the GPU reads the mapping itself)
             int pma = 0;
             CUDA_CHECK(cudaDeviceGetAttribute(&pma, cudaDevAttrPageableMemoryAccess, e->devs[0]));
@@ -4457,6 +4502,7 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
         if (!pinned) ng_fd = -1;
         char* pin = (pinned && ng_fd >= 0) ? pin_host_memfd(ng_fd, fpath, foff, hi - lo) : nullptr;
         const bool ng_shared = pin != nullptr;
+        if (!pin && ram) pin = ram;
         if (!pin)
             pin = !pinned ? (char*)lo
                   : fpath.empty() ? pin_host((const void*)lo, hi - lo, 32, true, ng_nodes)
@@ -4993,7 +5039,8 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
     memcpy(e->ngd.vsz, e->ht.vsz, sizeof(e->ngd.vsz));
     memcpy(e->ngd.voff, e->ht.voff, sizeof(e->ngd.voff));
     fprintf(stderr, "[qflash %.0fs] n-gram table %s %s (%.1f GB, %.1f s, overlapped with the weight load)\n", secs(),
-            ng8 ? "INT8" : "BF16", !e->ng_pinned ? "mapped, not pinned (page cache)" : "pinned",
+            ng8 ? "INT8" : "BF16",
+            e->ng_in_ram ? "in host RAM, not pinned (FLASH_NGRAM_RAM)" : !e->ng_pinned ? "mapped, not pinned (page cache)" : "pinned",
             ng_bytes / 1e9, ng_secs);
     for (int r = 0; r < e->ng; r++) {
         for (int g = 0; g < e->ng && !e->ppb; g++) {
@@ -5100,6 +5147,10 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
             hb::In shown = e->hb_in;  // (the line shows the real expert bytes; the estimate goes to the JSON)
             shown.experts = xb;
             std::string ln = hb::line(shown, e->hb);
+            if (e->ng_in_ram) {  // [macuda] counted as the pinned table, held as an ordinary copy
+                const size_t q = ln.find(" GB pinned", ln.find("n-gram table "));
+                if (q != std::string::npos) ln.replace(q, 10, " GB in host RAM (FLASH_NGRAM_RAM)");
+            }
             const std::string est = "(estimate)";
             const size_t at = ln.find(est);
             if (at != std::string::npos) {

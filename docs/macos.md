@@ -70,7 +70,7 @@ The first test on a new machine is best run with the card's temperature and powe
 | `FLASH_MAX_SEQS` | `1` | one conversation slot instead of 16: the 15 spare slots' recurrent state (about 117 MB each) is VRAM the context can use; `flash_run` serves one conversation |
 | `FLASH_GRAPH_MB` | `64` | VRAM kept for cached CUDA graphs (default 256 MB); the decode graphs use about 10 MB |
 | `FLASH_NGRAM_PIN` | `0` (drafting) | the GPU posts the n-gram row ids to a small mapped buffer and a host thread copies the rows, so the 20.8 GB table is not pinned (the server's pinned quota is a few GB) |
-| `FLASH_NGRAM_RAM` | `1` | QEmac addition: the table is read once into ordinary host memory (about 15-19 s, 20.8 GB of RAM) so the rows the host looks up are memory reads, for prefill (every prompt token) and for drafted steps. Through the file mapping every new row is a page fault: on exFAT (FSKit) a 10K-token prefill took 4.56 s instead of 1.42 s, and drafted steps lost 2.7-4.5 ms each |
+| `FLASH_NGRAM_RAM` | `1` | QEmac addition: the table is read once into ordinary host memory (about 15-19 s, 20.8 GB of RAM) so the rows the host looks up are memory reads, for prefill (every prompt token) and for drafted steps. Through the file mapping every new row is a page fault: on exFAT (FSKit) a 10K-token prefill took 4.56 s instead of 1.42 s, and drafted steps lost 2.7-4.5 ms each. In the server (`libqflash_q35`) the host-RAM plan decides as it would for a pinned table: the copy is counted in full and the archive gets what is left; where it does not fit, or MemAvailable is short when the table is read, the file mapping as before. The startup line says `n-gram table INT8 in host RAM, not pinned (FLASH_NGRAM_RAM)` |
 | `QE_COLL_TIMEOUT_MS` | default 20000 | QEngine's in-kernel wait limit; a lower value (5000) stops a stuck run sooner while testing |
 
 ## Server
@@ -290,7 +290,7 @@ In this repository:
   `cudaHostGetDevicePointer` for it (`src/flash/flash.cu`, `flash.h`).
 - **AppleDouble files.** Model folders on exFAT carry `._*` files beside every file; the loader skips them
   (`src/flash/flash_capi.cpp`).
-- **`FLASH_NGRAM_RAM`** (`src/flash/flash_main.cpp`), above, with or without drafting.
+- **`FLASH_NGRAM_RAM`** (`src/flash/flash_main.cpp` for `flash_run`, `src/flash/flash_capi.cpp` for the server), above, with or without drafting.
 - **`FLASH_STEP_TIMES=<file>`** (`flash_main.cpp`): each decode step's host-timed ms, in order.
 - **The image table** (`Worker::set_image_table`, `src/flash/flash.cu`): image embeddings sit in mapped host memory,
   and the kernels now get the card's address of it from `cudaHostGetDevicePointer` (an image prompt hung before).
@@ -299,7 +299,8 @@ In this repository:
   `server/app.py`; `app.py` loads images without torch).
 - **The llama-server launcher** ([above](#a-llama-server-command-line-toshllm)): `tools/macuda/qemac-llama-server-mc`,
   `qemac_launch.py` and `qemac-profiles.json`; `server/engine_stats.py` prints llama-server's `slot print_timing:`
-  lines with `QE_REQUEST_LINES=llama`.
+  lines with `QE_REQUEST_LINES=llama`, in place of its own `[stats]` timing lines (ToshLLM counts a request for each
+  `eval time` line).
 - **The macOS build** (`tools/macuda/`): `devbuild.sh` (nvcc in Docker), `hostcc.sh` and `compile1.sh` (clang
   host-only with the fatbin embedded), `build.sh` (link) and `build_shim.sh`. `macuda_compat.c` (from PolyStrata-mc)
   and `qe_shim_extra.c` add the CUDA runtime and driver calls the shim lacks (`cudaPointerGetAttributes` reports the

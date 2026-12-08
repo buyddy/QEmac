@@ -16,7 +16,9 @@ line is left out.
 
 QE_REQUEST_LINES=llama (QEmac: tools/macuda/qemac-llama-server-mc sets it) also prints the same request as llama-server's
 end-of-request `slot print_timing:` lines (prompt eval time, eval time, total time and, with drafts, draft acceptance),
-for a supervisor that reads llama-server's output, such as ToshLLM's external engine.
+for a supervisor that reads llama-server's output, such as ToshLLM's external engine. The `[stats]` timing lines are then
+left out (the SpecDecoding line stays): ToshLLM counts a request for every `eval time ... tokens per second` line, so both
+formats together counted each request twice.
 """
 import ctypes
 import itertools
@@ -116,6 +118,8 @@ def llama_lines(st, ds=None, task=0):
 def log(st, ds=None):
     if ENABLED:
         for ln in lines(st, ds):
+            if LLAMA and "eval time" in ln:  # (llama_lines below has the timings: one eval-time line per request)
+                continue
             print(ln, flush=True)
     if LLAMA:
         print("\n".join(llama_lines(st, ds, next(_tasks))), flush=True)
