@@ -96,6 +96,30 @@ which lists GGUF files, can offer the QEngine model ([details](docs/macos.md#a-p
 `tools/macuda_release/package.sh VERSION` packs the build into a zip with an installer (`sh install.sh`), which sets
 up its own Python environment ([details](docs/macos.md#a-release-to-install)).
 
+## Create a pointer GGUF (ToshLLM)
+
+ToshLLM's library lists `.gguf` files, and a QEngine model is a folder of safetensors files. A pointer is a small GGUF
+(under 1 KB, no weights) that stands for the folder, so the library can offer the model. Make one per model folder:
+
+~~~sh
+qemac-make-pointer /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine
+~~~
+
+The release installs the tool as `~/.local/bin/qemac-make-pointer`; in a checkout it is `tools/macuda/qemac-make-pointer`.
+
+- The pointer goes in the folder, named after it (`Qwen4-35B-A3B-INT4-DenseINT8-QEngine.gguf`), so it moves with the
+  folder. `--out FILE` puts it elsewhere (one folder only).
+- Vision: a `*mmproj*.gguf` in the folder is used on its own. For a projector that lives elsewhere, add
+  `--mmproj /path/to/model.mmproj.gguf`; the tool then links it beside the pointer as `<pointer name>.mmproj.gguf`,
+  which is what gives ToshLLM's library the Vision badge and the model's settings.
+- Several folders can be given at once. An existing pointer is replaced only with `--force`, and a file that is not a
+  pointer never is.
+
+Then, in ToshLLM, pick the pointer in the library (it shows under the folder's name, made by QEngine) and start the
+server with the engine set to Bundled: ToshLLM MC's engine launcher sees the pointer and runs the folder in QEmac.
+With ToshLLM's engine set to External, point it at `qemac-llama-server-mc`, which reads pointers too. llama.cpp
+cannot load a pointer. Format and details: [docs/macos.md](docs/macos.md#a-pointer-gguf-for-toshllms-library).
+
 ## Not yet
 
 - QEngine's other model engines have not been built or tried on macOS. Its Python server runs on the Qwen4-35B-A3B
