@@ -221,12 +221,37 @@ system prompt (each kind of agent) stays cached, so taking turns costs little. M
 fits on one 3090 with drafting (about 117 MB of VRAM each, and all conversations share one KV pool) for little gain,
 since drafting already keeps the card busy. They are worth trying with more than one card.
 
+**To try several requests at once**, edit the `qwen4_moe` profile in
+`~/Library/Application Support/QEmac/profiles.json` and restart the server from ToshLLM MC:
+
+~~~json
+"max_ctx": 131072,
+"env": {
+  ...
+  "FLASH_MAX_SEQS": "4",
+  ...
+}
+~~~
+
+- `FLASH_MAX_SEQS` is the number of conversations the engine holds at once (1 to 16; QEngine's own default is 16).
+  The server then runs them together: their tokens are generated in one shared step, long prompts are read in
+  chunks between steps, and a waiting request is started as soon as there is room.
+- Lower `max_ctx` (or ToshLLM MC's `-c`) to make room: each slot takes about 117 MB of VRAM, and all conversations
+  share one KV pool of that many tokens. If some experts no longer fit in VRAM, they go to pinned host memory, which
+  may need a larger [pinned-memory quota](#pinned-memory-quota---client-dma-mib).
+- With more than one card, list them in `"server": {"devices": "0,1"}` in the same file.
+- The start-up log (ToshLLM MC's server log) shows what was set up, in a line such as
+  `[qflash] 4 sequence slots over a pool of ... periods`.
+
+Not measured on macOS yet: results from other cards are welcome.
+
 ## Not yet
 
 - QEngine's other model engines have not been built or tried on macOS. Its Python server runs on the Qwen4-35B-A3B
   engine, with images encoded on the Mac's GPU through Metal (see [docs/macos.md](docs/macos.md#server)).
 - Concurrent requests: the standard setup serves one request at a time (`FLASH_MAX_SEQS=1`), and ToshLLM MC's
-  **Concurrent requests** setting does not change that. Several slots have not been measured on macOS.
+  **Concurrent requests** setting does not change that. Several slots (`FLASH_MAX_SEQS`, see
+  [What ToshLLM MC passes on](#what-toshllm-mc-passes-on)) have not been measured on macOS.
 
 ## Credits and license
 
