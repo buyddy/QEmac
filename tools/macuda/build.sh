@@ -14,9 +14,9 @@ printf '%s\n' "${jobs[@]}" | xargs -P ${QE_JOBS:-6} -n1 tools/macuda/compile1.sh
 # link: flash_run_q35 (the engine's own command-line runner) and libqflash_q35.dylib (the server's C API)
 S=third_party/intel-mac-cuda/vendor/macuda/cuda-shim
 CLANGXX="${MACUDA_CLANG:-$ROOT/../toolchain/llvm/bin/clang++}"; CLANGC="$(dirname "$CLANGXX")/clang"
-"$CLANGC" -O2 -fPIC -isysroot "$(xcrun --show-sdk-path)" -I$S/cuda-13/include -I$S/libtinynv/include -I$S/include \
+"$CLANGC" -O2 -fPIC -ffile-prefix-map="$ROOT/"= -isysroot "$(xcrun --show-sdk-path)" -I$S/cuda-13/include -I$S/libtinynv/include -I$S/include \
   -c tools/macuda/macuda_compat.c -o $B/obj/macuda_compat.o || exit 1
-"$CLANGC" -O2 -fPIC -isysroot "$(xcrun --show-sdk-path)" -I$S/cuda-13/include -c tools/macuda/qe_shim_extra.c \
+"$CLANGC" -O2 -fPIC -ffile-prefix-map="$ROOT/"= -isysroot "$(xcrun --show-sdk-path)" -I$S/cuda-13/include -c tools/macuda/qe_shim_extra.c \
   -o $B/obj/qe_shim_extra.o || exit 1
 O=$B/obj
 KOBJ=$(ls $O/*.o | grep -v -E '_q35\.o$|macuda_compat\.o$|qe_shim_extra\.o$')

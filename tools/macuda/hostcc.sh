@@ -9,7 +9,8 @@ CLANG="${MACUDA_CLANG:-$ROOT/../toolchain/llvm/bin/clang++}"
 FAT="${QE_FATBINS:-/tmp/qengine-nvcc/out}"
 SYSROOT="$(xcrun --show-sdk-path)"
 src=$1; out=$2; shift 2
-common=(-std=c++20 -O2 -DNDEBUG -fPIC -isysroot "$SYSROOT" -mavx2 -mfma -mf16c -D_ALLOW_UNSUPPORTED_LIBCPP
+# -ffile-prefix-map: source paths (__FILE__ in error messages) relative to the checkout, so no build folder ends up in a release
+common=(-std=c++20 -O2 -DNDEBUG -fPIC -ffile-prefix-map="$ROOT/"= -isysroot "$SYSROOT" -mavx2 -mfma -mf16c -D_ALLOW_UNSUPPORTED_LIBCPP
         -Wno-unknown-cuda-version -Wno-deprecated-declarations -DQE_CUDA_ARCHS='"86"' -DQE_MACUDA=1
         -I"$ROOT/src/compat/mac" -include "$ROOT/src/compat/mac/qe_mac_compat.h" -I"$ROOT/src" -I"$ROOT/build-macuda/gen" "$@")
 case "$src" in

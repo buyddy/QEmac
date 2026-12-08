@@ -123,6 +123,73 @@ Measured on a Radeon RX Vega 64 (Metal, 1.2 GB of its memory) with the RTX 3090 
 (640 tokens) encoded in 1.45 s, the 683-token prompt prefilled at 1772 tokens/s, and the answer decoded at
 175 tokens/s.
 
+### A llama-server command line (ToshLLM)
+
+`tools/macuda/qemac-llama-server-mc` starts the same server from a llama-server command line, as PolyStrata-mc's
+`strata-llama-server-mc` does for its engine. In ToshLLM, set **External llama-server path** to it (its full path in
+this checkout). It reads only these arguments; the rest of a llama-server command line is ignored:
+
+| argument | meaning |
+|---|---|
+| `-m` / `--model` | the QEngine model folder (or any file in it, for a picker that takes files only) |
+| `--mmproj` | the vision projector (mmproj GGUF); images are encoded on the Mac's GPU |
+| `--host`, `--port` | where the server listens (default `127.0.0.1:8080`) |
+| `-c` / `--ctx-size` | the context in tokens (`131072`, or `128K`); `0` or none: the profile's (215K) |
+
+~~~sh
+tools/macuda/qemac-llama-server-mc -m /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
+    --mmproj /path/to/Qwen4-35B-A3B.mmproj.gguf --port 8080 -c 131072
+~~~
+
+Everything else comes from the config file, `~/Library/Application Support/QEmac/profiles.json`. When it is missing
+or empty, the first run copies the default there: `tools/macuda/qemac-profiles.json` in this checkout, `profiles.json`
+in the folder of an installed release ([below](#a-release-to-install)). Edit the copy; the default stays as it is, and
+a new release does not change your copy (PolyStrata-mc's launcher keeps its own the same way). A profile, chosen by the `model_type` in the folder's
+`config.json`, holds the engine settings (`env`, the table above), extra server arguments (`args`, such as
+`--mtp-k 0` for no drafting), the default context (`max_ctx`), and the image encoder (`vision`: on or off, the
+strata-vision program, the image size limit, and where to look for a projector when none is given). Its first lines
+explain each key.
+
+A model that is not a QEngine folder with a profile (a `.gguf` file, for one), and the tool calls ToshLLM makes
+(`--version`, `--list-devices`), go to the first program of the config's `fallback` list that exists:
+`strata-llama-server-mc`, then `llama-server-mc`, then ToshLLM's own. So one path in ToshLLM serves QEmac, PolyStrata
+and llama.cpp models.
+
+Logs, kept as strata-llama-server-mc keeps them:
+
+- `~/Library/Logs/QEmac/qemac-launch.log`: one line per start, with what ran or where the call went.
+- `~/Library/Application Support/QEmac/models/<model>/qemac.log`: the server's output, every run appended after a
+  `[qemac] <time> server started:` line. The run's settings are in `config.json` beside it.
+- The launcher's own output: the server's, plus llama-server's `slot print_timing:` lines after every request (prompt
+  and generation speed, draft acceptance), which ToshLLM reads its speeds from.
+
+SIGTERM, SIGINT or SIGHUP, or ToshLLM exiting, stop the server (SIGINT first, so the card is put down cleanly).
+`QEMAC_DRY_RUN=1` prints the settings and command it would run without starting anything.
+
+### A release to install
+
+`tools/macuda_release/package.sh VERSION` makes a zip that runs without this checkout:
+`release/artifacts/QEmac-X86-mac-cuda-VERSION.zip` and its `.sha256`. Build first (all three steps of
+[Build](#build)) and have this checkout's `.venv` set up, since its packages go into the zip. The zip holds the
+launcher, the engine library (debug symbols stripped), `server/`, `profiles.json`, the Python packages for the `.venv`'s
+Python version, the licenses, `BUILD-INFO.txt` (the source and shim commits it was built from) and
+`tools/macuda_release/README.md` as its README. `package.sh` stops if a path under your home folder is left in any file.
+
+On the Mac that runs it, from the unzipped folder:
+
+~~~sh
+sh install.sh            # to ~/.local/qemac, the launcher linked at ~/.local/bin/qemac-llama-server-mc
+sudo sh install.sh       # or for everyone: /usr/local/qemac and /usr/local/bin
+~~~
+
+`install.sh` looks for Python 3.10 to 3.13 (`PYTHON=/path/to/python3` picks one; Apple's `/usr/bin/python3` is 3.9 and
+not used). With none, it says where to get one (python.org, or `brew install python@3.12`) and stops. It makes the
+`venv` inside the installation folder: from the packages in the zip when the Python version is the one they were
+made for, otherwise with `pip install -r requirements-macos.txt`. The settings are
+`~/Library/Application Support/QEmac/profiles.json`, as above. `sh ~/.local/qemac/uninstall.sh` removes the
+installation (not while its server runs) and leaves the settings and logs in Application Support. The firmware comes from the shim's driver kit
+(`tinygpu-fw-server`), which the release does not include.
+
 ## Speed
 
 One RTX 3090 (PCIe), QEngine 1.7.4 with the QEmac changes, checkpoint A, a 30-token code prompt, greedy, 1,024
@@ -205,10 +272,18 @@ In this repository:
 - **The server on macOS** ([Server](#server)): `tools/macuda/serve.sh`, `requirements-macos.txt`, and the Metal
   image encoder `server/vision_metal.py` (`--vision-device metal`, the new `--vision-mmproj` and `--vision-exe` in
   `server/app.py`; `app.py` loads images without torch).
+- **The llama-server launcher** ([above](#a-llama-server-command-line-toshllm)): `tools/macuda/qemac-llama-server-mc`,
+  `qemac_launch.py` and `qemac-profiles.json`; `server/engine_stats.py` prints llama-server's `slot print_timing:`
+  lines with `QE_REQUEST_LINES=llama`.
 - **The macOS build** (`tools/macuda/`): `devbuild.sh` (nvcc in Docker), `hostcc.sh` and `compile1.sh` (clang
   host-only with the fatbin embedded), `build.sh` (link) and `build_shim.sh`. `macuda_compat.c` (from PolyStrata-mc)
   and `qe_shim_extra.c` add the CUDA runtime and driver calls the shim lacks (`cudaPointerGetAttributes` reports the
   GPU address of mapped memory), and `qe_macuda_compat.h` declares the cache intrinsics clang's host pass needs.
+  The host compiles map the checkout's path away (`-ffile-prefix-map`), and `build_shim.sh` builds libtinynv with its
+  firmware default at the driver kit's `/usr/local/share/tinygpu-fw/firmware` instead of this checkout's, so the
+  library names no folder of the machine it was built on.
+- **The release** ([above](#a-release-to-install)): `tools/macuda_release/` (`package.sh`, `install.sh`,
+  `uninstall.sh`, its README and the LLVM license).
 
 In the vendored shim ([third_party/intel-mac-cuda](../third_party/intel-mac-cuda/README.md), committed to
 intel-mac-cuda first):
@@ -220,6 +295,7 @@ intel-mac-cuda first):
 - **Resident replay with copies.** Copies before the first launch and after the last run around the resident token;
   zero-fills and device-to-device copies between launches run inside it as copy kernels. A zero buffer that a recorded
   token copies from is never freed (freeing it hung drafted decode once a later graph needed a larger fill).
+- **The firmware default folder** is a Makefile variable, `TINYNV_FW_DEFAULT_DIR` (libtinynv's `Makefile`).
 - **Module loading.** Kernel-less cubins load (their globals as buffers), anonymous-namespace `__device__` variables
   are matched by demangled name, and `cudaGraphSetConditional` relocations resolve to 0.
 

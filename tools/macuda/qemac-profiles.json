@@ -1,0 +1,42 @@
+{
+ "about": "Settings qemac-llama-server-mc runs a QEngine model folder with, by the model_type in the folder's config.json. The launcher takes only -m (the model folder), --mmproj, --host, --port and -c / --ctx-size from its caller; everything else comes from here. The launcher reads ~/Library/Application Support/QEmac/profiles.json; edit it there, and the next server start uses it. When it is missing or empty, the first run copies this default there (from the install folder's profiles.json, or tools/macuda/qemac-profiles.json in a checkout); a new release does not change your copy. QEMAC_CONFIG names another file. Paths may start with ~; relative paths are taken from the install folder (or the checkout). server.python: the Python that runs server/app.py (null: venv/bin/python installed, .venv/bin/python in a checkout). library: the engine library (null: lib/libqflash_q35.dylib installed, build-macuda/libqflash_q35.dylib in a checkout). env: environment of the server (the macuda shim and engine settings of docs/macos.md). args: extra server/app.py arguments. max_ctx: the context when the caller gives none or -c 0 (215K: every expert stays in VRAM with drafting on). required_files: what a folder must hold to be run (else it goes to the fallback). vision: enabled, the strata-vision program (the first of exe that exists; PolyStrata-mc installs it), the image size limit, and the mmproj to use when the caller gives none (mmproj: a path, or mmproj_files: patterns looked for in the model folder and beside it). fallback: what gets every call that is not a QEngine folder this file has a profile for (a .gguf model, --version, --list-devices), first that exists.",
+ "server": {
+  "python": null,
+  "socket": "/tmp/tinygpu-fw.sock",
+  "devices": "0",
+  "stop_grace_s": 20
+ },
+ "fallback": [
+  "~/.local/bin/strata-llama-server-mc",
+  "/usr/local/bin/strata-llama-server-mc",
+  "~/.local/bin/llama-server-mc",
+  "/usr/local/bin/llama-server-mc",
+  "/Applications/ToshLLM.app/Contents/Resources/bin/llama-server"
+ ],
+ "profiles": {
+  "qwen4_moe": {
+   "title": "Qwen4-35B-A3B (QEngine checkpoint)",
+   "library": null,
+   "required_files": ["base.safetensors", "layer-*.safetensors", "experts-*.safetensors", "tokenizer.json"],
+   "max_ctx": 220160,
+   "args": ["--mtp-k", "3", "--metrics-port", "9393"],
+   "env": {
+    "TINYNV_FW_SERVER": "1",
+    "TINYNV_SHORT_FIRST_CHAIN": "32",
+    "TINYNV_GRAPH_RESIDENT": "1",
+    "FLASH_HCL2": "0",
+    "FLASH_NGRAM_PIN": "0",
+    "FLASH_NGRAM_RAM": "1",
+    "FLASH_MAX_SEQS": "1",
+    "FLASH_GRAPH_MB": "64"
+   },
+   "vision": {
+    "enabled": true,
+    "exe": ["~/.local/polystrata-mc/bin/strata-vision", "/usr/local/polystrata-mc/bin/strata-vision"],
+    "max_image_pixels": 4194304,
+    "mmproj": null,
+    "mmproj_files": ["*.mmproj.gguf", "mmproj-*.gguf", "*mmproj*.gguf"]
+   }
+  }
+ }
+}

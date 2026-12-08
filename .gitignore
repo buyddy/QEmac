@@ -32,3 +32,6 @@ build-macuda/
 
 # local test harness (watchdog, prompts, logs): kept out of git
 devtest/
+
+# release zips (tools/macuda_release/package.sh)
+release/

@@ -32,5 +32,7 @@ if [ ! -f "$SHIM/cuda-13/include/cuda_runtime.h" ] || [ ! -f "$SHIM/cuda-13/incl
   rm -rf "$SHIM/cuda-13"
   mv "$stage/cuda-13" "$SHIM/cuda-13"
 fi
-make -C "$SHIM" BUILD=build/shim-sm_86 CUBIN_ARCH=sm_86 LLVM_PREFIX="$LLVM" -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+# the firmware directory compiled in: intel-mac-cuda's installed one (QEmac reaches the card through tinygpu-fw-server, which
+# loads the firmware itself; this is only the default of the direct path), not this checkout's path
+make -C "$SHIM" BUILD=build/shim-sm_86 CUBIN_ARCH=sm_86 LLVM_PREFIX="$LLVM" TINYNV_FW_DEFAULT_DIR=/usr/local/share/tinygpu-fw/firmware -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 echo "build_shim.sh: built $SHIM/build/shim-sm_86"

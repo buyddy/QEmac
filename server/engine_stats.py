@@ -13,13 +13,20 @@ accepted drafts of MTP and lookup per slot); "Mean acceptance length" is tokens 
 The timing lines use the prefill time and the prompt tokens actually computed (cached tokens excluded), and the decode
 time and generated tokens. Without drafts (no MTP head, or an engine library without qe_draft_stats) the SpecDecoding
 line is left out.
+
+QE_REQUEST_LINES=llama (QEmac: tools/macuda/qemac-llama-server-mc sets it) also prints the same request as llama-server's
+end-of-request `slot print_timing:` lines (prompt eval time, eval time, total time and, with drafts, draft acceptance),
+for a supervisor that reads llama-server's output, such as ToshLLM's external engine.
 """
 import ctypes
+import itertools
 import os
 
 from qe_env import env_str
 
 ENABLED = env_str("QE_STATS_LOG", "1") != "0"
+LLAMA = env_str("QE_REQUEST_LINES", "").strip().lower() == "llama"
+_tasks = itertools.count()
 
 
 class DraftStats:
@@ -83,8 +90,32 @@ def lines(st, ds=None):
     return out
 
 
+def llama_lines(st, ds=None, task=0):
+    """The request as llama-server's `slot print_timing:` lines (the numbers of lines(): computed prompt tokens and
+    prefill time, generated tokens and decode time; drafts accepted of drafted, MTP and lookup together)."""
+    slot = st.get("slot")
+    head = "slot print_timing: id %2d | task %d | " % (slot if isinstance(slot, int) and slot >= 0 else 0, task)
+    n_pf = max(0, st["prompt_tokens"] - st["cached_tokens"])
+    pf_ms = 1000.0 * st["prefill_s"] if n_pf else 0.0
+    gen = st["completion_tokens"]
+    ms = 1000.0 * st["decode_s"] if gen else 0.0
+
+    def timing(name, t, n):
+        return "%s%16s = %10.2f ms / %5d tokens (%8.2f ms per token, %8.2f tokens per second)" % (
+            head, name, t, n, t / n if n else 0.0, n * 1000.0 / t if t > 0 else 0.0)
+
+    out = [timing("prompt eval time", pf_ms, n_pf), timing("eval time", ms, gen),
+           "%s%16s = %10.2f ms / %5d tokens" % (head, "total time", pf_ms + ms, n_pf + gen)]
+    if ds and (ds[1] + ds[3]) > 0:
+        drafted, accepted = ds[1] + ds[3], ds[2] + ds[4]
+        out.append("%sdraft acceptance = %.5f (%5d accepted / %5d generated)" % (head, accepted / drafted, accepted,
+                                                                                  drafted))
+    return out
+
+
 def log(st, ds=None):
-    if not ENABLED:
-        return
-    for ln in lines(st, ds):
-        print(ln, flush=True)
+    if ENABLED:
+        for ln in lines(st, ds):
+            print(ln, flush=True)
+    if LLAMA:
+        print("\n".join(llama_lines(st, ds, next(_tasks))), flush=True)

@@ -1,0 +1,22 @@
+#!/bin/sh
+# ToshLLM's "External llama-server path" for QEmac: a QEngine model folder runs on QEmac's server, everything else goes
+# to the fallback (strata-llama-server-mc, llama-server-mc). See qemac_launch.py and docs/macos.md. Works from the
+# installed release (bin/qemac-llama-server-mc, with lib/ and venv/ beside bin/) and from a checkout
+# (tools/macuda/qemac-llama-server-mc, with the checkout's .venv).
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case "$target" in /*) self=$target ;; *) self=$(dirname "$self")/$target ;; esac
+done
+here=$(CDPATH= cd -- "$(dirname "$self")" && pwd -P)
+if [ -f "$here/qemac_launch.py" ]; then
+    python="$here/../../.venv/bin/python"
+    launcher="$here/qemac_launch.py"
+    [ -x "$python" ] || { echo "qemac-llama-server-mc: no .venv in the QEmac checkout (python3.10 -m venv .venv && .venv/bin/pip install -r requirements-macos.txt)" >&2; exit 1; }
+else
+    python="$here/../venv/bin/python"
+    launcher="$here/../lib/qemac_launch.py"
+    [ -x "$python" ] || { echo "qemac-llama-server-mc: $here/../venv is missing; run install.sh again" >&2; exit 1; }
+fi
+exec "$python" -I "$launcher" "$@"

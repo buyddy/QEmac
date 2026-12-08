@@ -89,6 +89,11 @@ tools/macuda/serve.sh 8080 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine
     --vision 1 --vision-device metal --vision-mmproj /path/to/Qwen4-35B-A3B.mmproj.gguf
 ~~~
 
+For ToshLLM, `tools/macuda/qemac-llama-server-mc` takes a llama-server command line (`-m <model folder> --mmproj
+--host --port -c`) and reads everything else from a config file ([details](docs/macos.md#a-llama-server-command-line-toshllm)).
+`tools/macuda_release/package.sh VERSION` packs the build into a zip with an installer (`sh install.sh`), which sets
+up its own Python environment ([details](docs/macos.md#a-release-to-install)).
+
 ## Not yet
 
 - QEngine's other model engines have not been built or tried on macOS. Its Python server runs on the Qwen4-35B-A3B
