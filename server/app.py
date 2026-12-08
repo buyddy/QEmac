@@ -114,6 +114,17 @@ def _version_info(lib):
     return version or "dev", build
 
 
+def build_info(lib=None):
+    """/props build_info, as llama-server reports its build there: "QEngine <version>", with "(QEmac <release>)" when the
+    tree is a QEmac release (RELEASE-VERSION at the root, written by tools/macuda_release/package.sh)."""
+    try:
+        with open(os.path.join(ROOT, "RELEASE-VERSION")) as f:
+            rel = f.read().strip()
+    except OSError:
+        rel = ""
+    return "QEngine " + version_info(lib)[0] + (f" (QEmac {rel})" if rel else "")
+
+
 def version_info(lib=None):
     """(version, build) of this install for the start-up log and /api/stats (qetop, web dashboard); computed once per
     library. version: the VERSION file at the tree root (bumped by the release flow; in the git tree, the public
@@ -4497,7 +4508,8 @@ def build_app(gen: Generator, args):
         return {"model_alias": model_name, "total_slots": lim["max_num_seqs"],
                 "default_generation_settings": {"n_ctx": lim["max_model_len"]},
                 "modalities": {"vision": gen.vision is not None},
-                "metrics_port": args.metrics_port, **lim}   # live monitoring port (/api/stats), 0 = off
+                "metrics_port": args.metrics_port,   # live monitoring port (/api/stats), 0 = off
+                "build_info": build_info(args.engine_lib or env_str("QE_LIB")), **lim}
 
     # ---------------- OpenAI chat completions ----------------
     @app.post("/v1/chat/completions")
