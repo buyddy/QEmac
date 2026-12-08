@@ -6,9 +6,10 @@ folder (or a QEngine pointer GGUF that names one: qemac-make-pointer, for caller
 only) whose config.json model_type has a profile in the config file, this runs server/app.py on it with that
 profile's settings. From the caller's arguments it takes only the model folder (-m / --model), the vision projector
 (--mmproj), --host, --port and the context (-c / --ctx-size, llama.cpp's form: a token count, 0 = the profile's);
-every other argument is ignored. Every other model (a .gguf file, a folder without a profile) and the tool calls a
-caller makes (--version, --help, --list-devices) go to the first program of the config's fallback list that exists
-(QEMAC_FALLBACK_SERVER first): strata-llama-server-mc, then llama-server-mc, then ToshLLM's own.
+every other argument is ignored. The profile's reasoning_effort is the thinking level of requests that name none.
+Every other model (a .gguf file, a folder without a profile) and the tool calls a caller makes (--version, --help,
+--list-devices) go to the first program of the config's fallback list that exists (QEMAC_FALLBACK_SERVER first):
+strata-llama-server-mc, then llama-server-mc, then ToshLLM's own.
 
 It runs from the installed release (install.sh: bin/, lib/ with this file and the engine library, server/, venv/,
 profiles.json) or from a QEmac checkout (tools/macuda/ here; the engine from build-macuda, Python from .venv).
@@ -360,6 +361,9 @@ def main():
     cmd = [py, os.path.join(ROOT, "server", "app.py"), "--model", folder, "--host", got["host"], "--port",
            str(got["port"]), "--devices", str(srv.get("devices", "0")), "--max-ctx", str(ctx)] + \
         [str(a) for a in prof.get("args", [])]
+    effort = prof.get("reasoning_effort")   # the thinking level of requests that name none (null: the template's)
+    if effort not in (None, ""):
+        cmd += ["--reasoning-effort", str(effort)]
     if mmproj:
         cmd += ["--vision", "1", "--vision-device", "metal", "--vision-mmproj", mmproj, "--vision-exe", vexe,
                 "--max-image-pixels", str(int(vis.get("max_image_pixels", 4 * 1024 * 1024)))]
@@ -371,8 +375,8 @@ def main():
     env["PYTHONUNBUFFERED"] = "1"
 
     run_cfg = {"model": folder, "model_type": mtype, "profile": prof.get("title", mtype), "config": cfg_path,
-               "host": got["host"], "port": int(got["port"]), "max_ctx": ctx, "mmproj": mmproj,
-               "log": os.path.join(run, "qemac.log"), "command": cmd,
+               "host": got["host"], "port": int(got["port"]), "max_ctx": ctx, "reasoning_effort": effort,
+               "mmproj": mmproj, "log": os.path.join(run, "qemac.log"), "command": cmd,
                "env": {k: env[k] for k in sorted(set(prof.get("env") or {}) | {"TINYNV_SOCKET", "QE_LIB",
                                                                             "QE_REQUEST_LINES"})}}
     if DRY:
@@ -380,7 +384,8 @@ def main():
         return 0
     with open(os.path.join(run, "config.json"), "w") as f:
         json.dump(run_cfg, f, indent=1)
-    log(f"qemac for {folder} ({mtype}) on {got['host']}:{got['port']}; context {ctx}; mmproj {mmproj}; "
+    log(f"qemac for {folder} ({mtype}) on {got['host']}:{got['port']}; context {ctx}; "
+        f"reasoning effort {effort or 'default'}; mmproj {mmproj}; "
         f"{os.path.join(run, 'config.json')}")
     sys.stderr.write(f"qemac-llama-server-mc: QEmac QEngine server, profile {mtype}, config {cfg_path}, log "
                      f"{run_cfg['log']} (the caller's other settings are not used)\n")

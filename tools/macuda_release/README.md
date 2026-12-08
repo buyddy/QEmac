@@ -75,10 +75,11 @@ The API is at `http://127.0.0.1:8080/v1` (OpenAI) and `/v1/messages` (Anthropic)
 ## Settings
 
 `~/Library/Application Support/QEmac/profiles.json` holds everything else: the engine settings, extra server options
-(for example `"--mtp-k", "0"` to turn drafting off), the default context, the image encoder, the firmware server's
-socket and the fallback list. Its first lines explain each key. The next server start uses it. The first start copies
-it from `profiles.json` in the install folder, which stays the default: delete your copy (or empty it) to go back to
-it. Installing a new release does not change your copy.
+(for example `"--mtp-k", "0"` to turn drafting off), the default context (`max_ctx`), the thinking level of
+requests that name none (`reasoning_effort`: `xhigh`, `high`, `low` or `none`; a request's own level wins), the
+image encoder, the firmware server's socket and the fallback list. Its first lines explain each key. The next
+server start uses it. The first start copies it from `profiles.json` in the install folder, which stays the default:
+delete your copy (or empty it) to go back to it. Installing a new release does not change your copy.
 
 Measured on an RTX 3090 (power limit 300 W) with 64 GB of RAM: about 370 tokens/s writing code with drafting at
 short context, 181 without drafting; 215K context with every expert in VRAM (308K without drafting).

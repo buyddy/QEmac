@@ -146,7 +146,9 @@ or empty, the first run copies the default there: `tools/macuda/qemac-profiles.j
 in the folder of an installed release ([below](#a-release-to-install)). Edit the copy; the default stays as it is, and
 a new release does not change your copy (PolyStrata-mc's launcher keeps its own the same way). A profile, chosen by the `model_type` in the folder's
 `config.json`, holds the engine settings (`env`, the table above), extra server arguments (`args`, such as
-`--mtp-k 0` for no drafting), the default context (`max_ctx`), and the image encoder (`vision`: on or off, the
+`--mtp-k 0` for no drafting), the default context (`max_ctx`), the thinking level of requests that name none
+(`reasoning_effort`: `xhigh`, `high`, `low` or `none`; `null` leaves it to the model's template, which uses `high`;
+a request's own level wins), and the image encoder (`vision`: on or off, the
 strata-vision program, the image size limit, and where to look for a projector when none is given). Its first lines
 explain each key.
 
