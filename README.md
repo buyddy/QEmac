@@ -1,14 +1,14 @@
 # QEmac
 ## Run QEngine on Intel Macs with an NVIDIA RTX 3090
 
-**QEmac is a macOS port of [QEngine](https://github.com/bpx03/QEngine) for Intel Macs and Hackintosh systems.** It
-runs QEngine's Qwen4-35B-A3B engine on an NVIDIA RTX 3090 through
-[intel-mac-cuda](https://github.com/buyddy/intel-mac-cuda), where NVIDIA no longer provides a macOS driver. It
-includes the macOS build, the engine changes the port needed, and a vendored copy of intel-mac-cuda's CUDA shim with
-the graph and event work that brings decode close to Linux speed.
+**QEmac is a macOS port of [QEngine](https://github.com/bpx03/QEngine) for Intel Macs and Hackintosh systems.** It runs QEngine's Qwen4-35B-A3B engine on an NVIDIA RTX 3090 through [intel-mac-cuda](https://github.com/buyddy/intel-mac-cuda). It includes the macOS build, the engine changes the port needed, and a vendored copy of intel-mac-cuda's CUDA shim with the graph and event work that brings decode close to Linux speed.
 
 > **Platform:** Intel Mac or Hackintosh, macOS 15 or newer, with an NVIDIA RTX 3090 (Ampere, `sm_86`). Apple Silicon
-> is not supported. Verified on one RTX 3090.
+> is not supported, but in theory it could work with TinyGrad/TinyGPU and the modified macuda in this repo.
+>
+> **GPU compatibility:** The downloadable build has been tested only on an RTX 3090 (RTX 30 series).
+> RTX 40 and 50 series cards still need testing and require device code built for their architectures.
+> Multiple NVIDIA cards should work in theory. Multi-GPU setups are still untested.
 
 QEmac is based on **QEngine 1.7.4**, upstream commit `3fe0a6b01cb8662591abeae2ae8373c5851ca6fe`.
 [QEngine 1.7.4](https://github.com/bpx03/QEngine/tree/3fe0a6b01cb8662591abeae2ae8373c5851ca6fe) ·
@@ -20,7 +20,7 @@ For requirements, build steps, run commands, settings and implementation notes, 
 ## What it does
 
 - **Runs QEngine's Qwen4-35B-A3B engine on macOS.** `flash_run_q35` (QEngine's command-line runner) and
-  `libqflash_q35.dylib` (its C API) build with clang and Docker's nvcc and link against the macuda shim instead of
+  `libqflash_q35.dylib` (its C API) build with clang and Docker's nvcc and link against **a modified macuda shim** instead of
   NVIDIA's CUDA runtime.
 - **Decodes at about 181 tok/s without drafting,** against about 195 tok/s on Linux on the same card. The shim records
   each decode step as a CUDA graph, across QEngine's streams, and replays it as one batch.
@@ -40,9 +40,25 @@ a 30-token code prompt, greedy, 1,024 generated tokens:
 | without drafting | **181 tok/s** (5.5 ms a token) | 195.6 / 195.3 tok/s (narrative / code) |
 | with drafting | **369.6 tok/s** (9.3 ms a step, 3.42 tokens a step) | 304.6 / 452.4 tok/s (narrative / code) |
 
-The Linux figures come from QEngine's server benchmark with its own prompts, so the drafted rows are not a
-like-for-like comparison. Prefill: 10K tokens in 1.42 s (Linux 0.95 s), 90K in 11.5 s (Linux 9.33 s). Details:
+**The test numbers are generated with one single 3090 (power limit to 300w), with vision offloaded to a Metal device (Vega64). CPU is 10850K, with 64GB DDR4 RAM, PCIE 3.0 X16.** The Linux figures come from QEngine's server benchmark with its own prompts, so the drafted rows are not a like-for-like comparison.
+Details:
 [Speed](docs/macos.md#speed), [Context](docs/macos.md#context).
+
+### Qwen4 performance across engines in ToshLLM MC
+
+These ToshLLM MC runs used **Qwen4-35B-A3B** and the same prompt, “write me a quick sort in Python.” The test system ran macOS 15.8.3 with a **24 GB GeForce RTX 3090**, a **Radeon RX Vega 64**, and **64 GB of system RAM**. In every run, the engine loaded the vision components onto the Vega 64 using Metal.
+
+| Engine | Largest tested context with all routed experts in VRAM | Generation at that context | Generation at 256K |
+| --- | ---: | ---: | ---: |
+| QEngine (QEmac) | **215K** | **444.6 tok/s** | **439.4 tok/s** |
+| PolyStrata-mc | **170K** | **215.7 tok/s** | **168.3 tok/s** |
+| llama.cpp (llama-mc) | **171K** | **94.8 tok/s** | **76.6 tok/s** |
+
+Generation speed is the dashboard’s **Last generation** reading for that request. Context sizes are as displayed by ToshLLM. These results describe the model build and engine settings used for each run. Keeping all routed expert weights in VRAM still leaves system RAM in use for other parts of inference.
+
+![ToshLLM MC dashboard showing QEngine running with a 215K context on an RTX 3090](docs/img/toshllm-mc-qemac-dashboard.png)
+
+*ToshLLM MC showing 432.7 tok/s for a QEngine request at 215K context.*
 
 ## Long-context benchmark
 
@@ -63,8 +79,39 @@ server keeps the pinned memory after the run ends, so restart it, or go back to 
 
 ## Quick start
 
-Install intel-mac-cuda's driver kit first, with its firmware server started with `--client-dma-mib 2560`. Then, from
-the repository root:
+Install intel-mac-cuda's driver kit first, with its firmware server started with `--client-dma-mib 2560` or more
+([why](#pinned-memory-quota---client-dma-mib)). Extract the QEmac release ZIP
+(`QEmac-X86-mac-cuda-<version>.zip`), then run the installer from the extracted folder:
+
+~~~sh
+sh install.sh
+~~~
+
+The installer sets up QEmac's Python environment and links `qemac-llama-server-mc` and `qemac-make-pointer` in
+`~/.local/bin`. A system-wide install with `sudo sh install.sh` links both programs in `/usr/local/bin`.
+
+### Start the server
+
+With the firmware server running, launch QEmac with the installed command. Replace the example path with your
+local QEngine model folder.
+
+~~~sh
+~/.local/bin/qemac-llama-server-mc -m /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
+    --host 127.0.0.1 --port 8080
+~~~
+
+The OpenAI-compatible base URL is `http://127.0.0.1:8080/v1`. Check the server from a second terminal.
+
+~~~sh
+curl -fsS http://127.0.0.1:8080/health
+~~~
+
+For ToshLLM integration, use the [ToshLLM MC branch (`mc-release`)](https://github.com/buyddy/toshllm/tree/mc-release)
+and [create a pointer GGUF](#create-a-pointer-gguf-toshllm-mc) for your model.
+
+### Build from source
+
+From the repository root:
 
 ~~~sh
 tools/macuda/build_shim.sh
@@ -89,42 +136,70 @@ tools/macuda/serve.sh 8080 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine
     --vision 1 --vision-device metal --vision-mmproj /path/to/Qwen4-35B-A3B.mmproj.gguf
 ~~~
 
-For ToshLLM, `tools/macuda/qemac-llama-server-mc` takes a llama-server command line (`-m <model folder> --mmproj
---host --port -c`) and reads everything else from a config file ([details](docs/macos.md#a-llama-server-command-line-toshllm)).
-`tools/macuda/qemac-make-pointer <model folder>` writes a small pointer GGUF into the folder, so ToshLLM's library,
-which lists GGUF files, can offer the QEngine model ([details](docs/macos.md#a-pointer-gguf-for-toshllms-library)).
 `tools/macuda_release/package.sh VERSION` packs the build into a zip with an installer (`sh install.sh`), which sets
 up its own Python environment ([details](docs/macos.md#a-release-to-install)).
 
-## Create a pointer GGUF (ToshLLM)
+## Pinned-memory quota (`--client-dma-mib`)
 
-ToshLLM's library lists `.gguf` files, and a QEngine model is a folder of safetensors files. A pointer is a small GGUF
-(under 1 KB, no weights) that stands for the folder, so the library can offer the model. Make one per model folder:
+QEngine reads some of its data straight from host memory over PCIe: the embedding, the verify-head rows, the
+drafter's codebooks and the comm buffer, about 2.4 GB in all. That memory has to be pinned. Pinning goes through
+intel-mac-cuda's firmware server, which caps how much one job may pin at `--client-dma-mib` (in MiB; the kit's
+default is 1024, too small for QEngine).
+
+- **It is a ceiling, not a reservation.** The server pins only what a job asks for, so a higher value costs nothing
+  until a job needs it.
+- **Pinned memory is kept until the server restarts.** When a job ends, the server holds its pinned memory for reuse,
+  as wired macOS memory. After a large run, restart the server to give it back.
+- **Experts that do not fit in VRAM need it too.** Past the context where every expert stays on the card, the KV
+  cache pushes some experts into pinned host memory. If the quota refuses them, the server waits 60 s and then
+  stops with `pin_host: cudaHostRegister: out of memory`, after lines such as `session DMA quota exceeded`. Free
+  system RAM does not matter here, only the quota.
+
+| setup | `--client-dma-mib` |
+|---|---|
+| drafting on, up to 215K (`--ctx 220160`), every expert on the card | 2560 (QEngine pins about 2.4 GB) |
+| drafting off, up to 308K (`--ctx 315392`), every expert on the card | 2560 |
+| drafting on, above 216K: some experts in host memory | 2560 plus the experts in host memory, e.g. 4096 for 256K (not measured yet) |
+| 512K / 1M benchmark ([above](#long-context-benchmark)) | 16384 (4.33 / 11.58 GB of experts in host memory) |
+
+To change it, edit the value after `--client-dma-mib` in the server's LaunchAgent,
+`~/Library/LaunchAgents/com.intel-mac-cuda.fw-server.plist`. Stop any engine using the card, then reload the
+server, which also frees the memory it was holding:
 
 ~~~sh
-qemac-make-pointer /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.intel-mac-cuda.fw-server.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.intel-mac-cuda.fw-server.plist
+ps -axo pid,args | grep [t]inygpu-fw-server    # shows the --client-dma-mib in use
 ~~~
 
-The release installs the tool as `~/.local/bin/qemac-make-pointer`; in a checkout it is `tools/macuda/qemac-make-pointer`.
+## Create a pointer GGUF (ToshLLM MC)
+
+The ToshLLM MC library lists `.gguf` files, and a QEngine model is a folder of safetensors files. A pointer is a small GGUF
+(under 1 KB, no weights) that stands for the folder, so the library can offer the model. Use the pointer tool installed
+by the QEmac release to make one per model folder:
+
+~~~sh
+~/.local/bin/qemac-make-pointer /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine
+~~~
 
 - The pointer goes in the folder, named after it (`Qwen4-35B-A3B-INT4-DenseINT8-QEngine.gguf`), so it moves with the
   folder. `--out FILE` puts it elsewhere (one folder only).
 - Vision: a `*mmproj*.gguf` in the folder is used on its own. For a projector that lives elsewhere, add
   `--mmproj /path/to/model.mmproj.gguf`; the tool then links it beside the pointer as `<pointer name>.mmproj.gguf`,
-  which is what gives ToshLLM's library the Vision badge and the model's settings.
+  which is what gives the ToshLLM MC library the Vision badge and the model's settings.
 - Several folders can be given at once. An existing pointer is replaced only with `--force`, and a file that is not a
   pointer never is.
 
-Then, in ToshLLM, pick the pointer in the library (it shows under the folder's name, made by QEngine) and start the
-server with the engine set to Bundled: ToshLLM MC's engine launcher sees the pointer and runs the folder in QEmac.
-With ToshLLM's engine set to External, point it at `qemac-llama-server-mc`, which reads pointers too. llama.cpp
-cannot load a pointer. Format and details: [docs/macos.md](docs/macos.md#a-pointer-gguf-for-toshllms-library).
+In ToshLLM MC, pick the pointer in the library. It appears under the folder's name, with QEngine listed as the maker.
+Set the engine to **Bundled (official)** and start the server. ToshLLM MC finds the installed launcher and runs the
+model in QEmac. For **External** mode, set **External llama-server path** to the full launcher path printed by the
+installer, such as `/Users/yourname/.local/bin/qemac-llama-server-mc` or `/usr/local/bin/qemac-llama-server-mc`
+for a system-wide install.
 
 ## Not yet
 
 - QEngine's other model engines have not been built or tried on macOS. Its Python server runs on the Qwen4-35B-A3B
   engine, with images encoded on the Mac's GPU through Metal (see [docs/macos.md](docs/macos.md#server)).
-- One card only. Other RTX generations would need the device code built for their architecture.
 
 ## Credits and license
 
