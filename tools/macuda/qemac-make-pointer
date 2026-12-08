@@ -1,0 +1,20 @@
+#!/bin/sh
+# qemac-make-pointer: a small GGUF that stands for a QEngine model folder, so apps that list GGUF files (ToshLLM's
+# library) can offer it; see qemac_pointer.py. Works from the installed release (bin/qemac-make-pointer, with lib/ and
+# venv/ beside bin/) and from a checkout (tools/macuda/qemac-make-pointer). Needs only Python's standard library.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case "$target" in /*) self=$target ;; *) self=$(dirname "$self")/$target ;; esac
+done
+here=$(CDPATH= cd -- "$(dirname "$self")" && pwd -P)
+if [ -f "$here/qemac_pointer.py" ]; then
+    script="$here/qemac_pointer.py"
+    python="$here/../../.venv/bin/python"
+else
+    script="$here/../lib/qemac_pointer.py"
+    python="$here/../venv/bin/python"
+fi
+[ -x "$python" ] || python=$(command -v python3 2>/dev/null) || { echo "qemac-make-pointer: no Python found" >&2; exit 1; }
+exec "$python" -I "$script" "$@"

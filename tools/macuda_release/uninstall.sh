@@ -29,6 +29,7 @@ case "$leaf" in /|.|..) echo "Invalid install directory." >&2; exit 1;; esac
 parent=$(CDPATH= cd -- "$(dirname "$destination")" && pwd -P)
 destination="$parent/$leaf"
 link="$parent/bin/qemac-llama-server-mc"
+pointer_link="$parent/bin/qemac-make-pointer"
 is_install "$destination" ||
     { echo "No QEmac installation at $destination" >&2; exit 1; }
 lock="$destination.install-lock"
@@ -43,6 +44,9 @@ fi
 rm -rf "$destination"
 if [ -L "$link" ] && [ "$(readlink "$link")" = "$destination/bin/qemac-llama-server-mc" ]; then
     rm "$link"
+fi
+if [ -L "$pointer_link" ] && [ "$(readlink "$pointer_link")" = "$destination/bin/qemac-make-pointer" ]; then
+    rm "$pointer_link"
 fi
 echo "Removed $destination"
 echo "If ToshLLM's external engine points at $link, set it back to Bundled, or to strata-llama-server-mc or llama-server-mc."

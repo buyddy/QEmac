@@ -32,6 +32,8 @@ mkdir -p "$dist/bin" "$dist/lib" "$dist/server" "$dist/python" "$dist/licenses"
 
 install -m 755 "$root/tools/macuda/qemac-llama-server-mc" "$dist/bin/"
 install -m 644 "$root/tools/macuda/qemac_launch.py" "$dist/lib/"
+install -m 755 "$root/tools/macuda/qemac-make-pointer" "$dist/bin/"
+install -m 644 "$root/tools/macuda/qemac_pointer.py" "$dist/lib/"
 install -m 755 "$lib" "$dist/lib/libqflash_q35.dylib"
 # Debug symbols name the build machine's folders; the code is unchanged without them.
 strip -S "$dist/lib/libqflash_q35.dylib"

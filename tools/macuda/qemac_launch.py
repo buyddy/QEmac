@@ -2,7 +2,8 @@
 path"), as PolyStrata-mc's strata-llama-server-mc does for its engine.
 
 A caller starts it as `llama-server -m MODEL --host H --port P -c N --mmproj F ...`. When MODEL is a QEngine model
-folder whose config.json model_type has a profile in the config file, this runs server/app.py on it with that
+folder (or a QEngine pointer GGUF that names one: qemac-make-pointer, for callers whose model list shows GGUF files
+only) whose config.json model_type has a profile in the config file, this runs server/app.py on it with that
 profile's settings. From the caller's arguments it takes only the model folder (-m / --model), the vision projector
 (--mmproj), --host, --port and the context (-c / --ctx-size, llama.cpp's form: a token count, 0 = the profile's);
 every other argument is ignored. Every other model (a .gguf file, a folder without a profile) and the tool calls a
@@ -131,9 +132,10 @@ def parse(argv):
     return got
 
 
-def gguf_arch(path):
-    """general.architecture of a GGUF file, or None."""
+def gguf_strings(path, keys):
+    """The string values of `keys` in a GGUF header ({} for anything else)."""
     sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    out = {}
     try:
         with open(path, "rb") as f:
             if f.read(4) != b"GGUF":
@@ -150,8 +152,10 @@ def gguf_arch(path):
                 t, = struct.unpack("<I", f.read(4))
                 if t == 8:
                     v = string()
-                    if k == "general.architecture":
-                        return v
+                    if k in keys:
+                        out[k] = v
+                        if len(out) == len(keys):
+                            break
                 elif t == 9:
                     et, cnt = struct.unpack("<IQ", f.read(12))
                     if et == 8:
@@ -162,28 +166,58 @@ def gguf_arch(path):
                 else:
                     f.seek(sizes[t], 1)
     except (OSError, KeyError, struct.error):
+        return out
+    return out
+
+
+def gguf_arch(path):
+    """general.architecture of a GGUF file, or None."""
+    return gguf_strings(path, ("general.architecture",)).get("general.architecture")
+
+
+def read_pointer(path):
+    """A QEngine pointer (qemac-make-pointer: a GGUF with no tensors, general.architecture "qengine"): the folder and
+    the vision projector it names, relative to the pointer (projector None when it names none). None for any other
+    file."""
+    kv = gguf_strings(path, ("general.architecture", "qengine.model_dir", "qengine.mmproj"))
+    if kv.get("general.architecture") != "qengine" or "qengine.model_dir" not in kv:
         return None
-    return None
+    base = os.path.dirname(os.path.realpath(path))
+    named = [os.path.normpath(os.path.join(base, os.path.expanduser(kv[k]))) if kv.get(k) else None
+             for k in ("qengine.model_dir", "qengine.mmproj")]
+    return named[0], named[1]
 
 
 def model_folder(model):
-    """The QEngine folder the caller named: the folder itself, or the folder of a file in it (config.json, a
-    .safetensors file) for a caller whose picker takes files only. None for anything else (a .gguf model)."""
+    """The QEngine folder the caller named, and the vision projector a pointer names (else None): the folder itself; a
+    QEngine pointer GGUF (qemac-make-pointer), for a caller that lists GGUF files only (ToshLLM's library); or the folder
+    of a file in it (config.json, a .safetensors file) for a caller whose picker takes files only. (None, None) for
+    anything else (a .gguf model)."""
     if not model:
-        return None
+        return None, None
     if os.path.isdir(model):
-        return os.path.realpath(model)
-    if os.path.isfile(model) and not model.endswith(".gguf"):
+        return os.path.realpath(model), None
+    if os.path.isfile(model) and model.lower().endswith(".gguf"):
+        ptr = read_pointer(model)
+        if ptr is None:
+            return None, None
+        if not os.path.isdir(ptr[0]):
+            fail(f"the QEngine pointer {model} names {ptr[0]}, which is not a folder (moved or deleted? make the pointer "
+                 "again: qemac-make-pointer FOLDER)")
+        return os.path.realpath(ptr[0]), ptr[1]
+    if os.path.isfile(model):
         d = os.path.dirname(os.path.realpath(model))
         if os.path.isfile(os.path.join(d, "config.json")):
-            return d
-    return None
+            return d, None
+    return None, None
 
 
-def find_mmproj(folder, given, vis):
-    """The caller's --mmproj, else the profile's mmproj, else the first file in the model folder or beside it matching
-    mmproj_files; only a GGUF whose architecture is clip."""
+def find_mmproj(folder, given, vis, pointed=None):
+    """The caller's --mmproj, else the pointer's projector, else the profile's mmproj, else the first file in the model
+    folder or beside it matching mmproj_files; only a GGUF whose architecture is clip."""
     cands = [given] if given else []
+    if pointed:
+        cands.append(pointed)
     if vis.get("mmproj"):
         cands.append(path_of(vis["mmproj"]))
     for d in (folder, os.path.dirname(folder)):
@@ -273,7 +307,7 @@ def main():
     got = parse(argv)
     if got is None:
         fallback(argv, "a llama-server tool call")
-    folder = model_folder(got.get("model"))
+    folder, pointed_mmproj = model_folder(got.get("model"))
     if folder is None:
         fallback(argv, f"not a QEngine model folder ({got.get('model')})")
     cfg, cfg_path = load_config()
@@ -312,7 +346,7 @@ def main():
     vis = prof.get("vision", {}) or {}
     mmproj = vexe = None
     if vis.get("enabled"):
-        mmproj = find_mmproj(folder, got.get("mmproj"), vis)
+        mmproj = find_mmproj(folder, got.get("mmproj"), vis, pointed_mmproj)
         exes = vis.get("exe", "~/.local/polystrata-mc/bin/strata-vision")
         exes = [path_of(x) for x in (exes if isinstance(exes, list) else [exes])]
         vexe = next((x for x in exes if os.path.isfile(x) and os.access(x, os.X_OK)), None)

@@ -91,6 +91,8 @@ tools/macuda/serve.sh 8080 --model /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine
 
 For ToshLLM, `tools/macuda/qemac-llama-server-mc` takes a llama-server command line (`-m <model folder> --mmproj
 --host --port -c`) and reads everything else from a config file ([details](docs/macos.md#a-llama-server-command-line-toshllm)).
+`tools/macuda/qemac-make-pointer <model folder>` writes a small pointer GGUF into the folder, so ToshLLM's library,
+which lists GGUF files, can offer the QEngine model ([details](docs/macos.md#a-pointer-gguf-for-toshllms-library)).
 `tools/macuda_release/package.sh VERSION` packs the build into a zip with an installer (`sh install.sh`), which sets
 up its own Python environment ([details](docs/macos.md#a-release-to-install)).
 

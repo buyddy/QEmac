@@ -131,7 +131,7 @@ this checkout). It reads only these arguments; the rest of a llama-server comman
 
 | argument | meaning |
 |---|---|
-| `-m` / `--model` | the QEngine model folder (or any file in it, for a picker that takes files only) |
+| `-m` / `--model` | the QEngine model folder, a QEngine pointer GGUF ([below](#a-pointer-gguf-for-toshllms-library)), or any file in the folder (for a picker that takes files only) |
 | `--mmproj` | the vision projector (mmproj GGUF); images are encoded on the Mac's GPU |
 | `--host`, `--port` | where the server listens (default `127.0.0.1:8080`) |
 | `-c` / `--ctx-size` | the context in tokens (`131072`, or `128K`); `0` or none: the profile's (215K) |
@@ -165,6 +165,31 @@ Logs, kept as strata-llama-server-mc keeps them:
 
 SIGTERM, SIGINT or SIGHUP, or ToshLLM exiting, stop the server (SIGINT first, so the card is put down cleanly).
 `QEMAC_DRY_RUN=1` prints the settings and command it would run without starting anything.
+
+### A pointer GGUF for ToshLLM's library
+
+ToshLLM's library lists `.gguf` files, and a QEngine checkpoint is a folder of safetensors files. A pointer is a small
+GGUF (well under 1 KB, no tensors) that stands for the folder: `general.architecture` is `qengine`,
+`qengine.model_dir` names the folder and `qengine.mmproj` a vision projector (both relative to the pointer, or absolute
+when far from it), `general.name` is the folder's name, which ToshLLM files the model by (a `Qwen4-...` pointer is
+a Qwen model), and `general.quantized_by` is `QEngine`, which ToshLLM shows as the maker. It also carries the trained context and expert count from `config.json`, which the library reads for
+its badges. Make one with:
+
+~~~sh
+tools/macuda/qemac-make-pointer /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine \
+    --mmproj /path/to/Qwen4-35B-A3B.mmproj.gguf
+~~~
+
+It goes in the folder, named after it (`Qwen4-35B-A3B-INT4-DenseINT8-QEngine/Qwen4-35B-A3B-INT4-DenseINT8-QEngine.gguf`),
+so it moves with the folder; `--out FILE` puts it elsewhere. Without `--mmproj` the first `*mmproj*.gguf` in the folder
+is used, if there is one. ToshLLM pairs a model with a projector only from the model's own folder, by name, and that
+pairing is what gives it the Vision badge, the model's settings and the vision switch: so a projector that lives
+elsewhere also gets a symbolic link beside the pointer, `<pointer name>.mmproj.gguf` (no copy; exFAT volumes take
+links too). Several folders can be given at once. An existing pointer is replaced only with `--force`,
+and a file that is not a pointer never is. The release installs it as `qemac-make-pointer` beside the launcher.
+
+With `-m` set to a pointer, `qemac-llama-server-mc` runs the folder it names, with its projector when the caller
+names none. ToshLLM MC's default engine launcher reads pointers the same way. llama.cpp cannot load one.
 
 ### A release to install
 

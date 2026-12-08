@@ -28,11 +28,12 @@ mkdir -p "$parent"
 parent=$(CDPATH= cd -- "$parent" && pwd -P)
 destination="$parent/$leaf"
 link="$parent/bin/qemac-llama-server-mc"
+pointer_link="$parent/bin/qemac-make-pointer"
 [ ! -e "$destination" ] && [ ! -L "$destination" ] || fail "Already installed at $destination. Run its uninstall.sh first."
 
 [ -f "$source_dir/RELEASE-VERSION" ] || fail "Run install.sh from the unpacked QEmac release."
 VERSION=$(cat "$source_dir/RELEASE-VERSION")
-for file in bin/qemac-llama-server-mc lib/qemac_launch.py lib/libqflash_q35.dylib server/app.py profiles.json \
+for file in bin/qemac-llama-server-mc bin/qemac-make-pointer lib/qemac_launch.py lib/qemac_pointer.py lib/libqflash_q35.dylib server/app.py profiles.json \
     requirements-macos.txt uninstall.sh VERSION; do
     [ -f "$source_dir/$file" ] || fail "Missing $file."
 done
@@ -104,6 +105,7 @@ locked=1
 [ ! -e "$destination" ] && [ ! -L "$destination" ] || fail "Already installed at $destination."
 mkdir -p "$(dirname "$link")"
 [ ! -e "$link" ] && [ ! -L "$link" ] || fail "Launcher path already exists: $link"
+[ ! -e "$pointer_link" ] && [ ! -L "$pointer_link" ] || fail "Path already exists: $pointer_link"
 publish=$(mktemp -d "$parent/.qemac.XXXXXX")
 for item in RELEASE-VERSION BUILD-INFO.txt VERSION README.md LICENSE NOTICE.md licenses bin lib server profiles.json \
     requirements-macos.txt install.sh uninstall.sh; do
@@ -130,9 +132,10 @@ fi
 
 xattr -dr com.apple.quarantine "$destination" 2>/dev/null || true
 ln -sh "$destination/bin/qemac-llama-server-mc" "$link"
+ln -sh "$destination/bin/qemac-make-pointer" "$pointer_link"
 installed=0
 echo "Installed QEmac $VERSION at $destination"
-echo "Launcher linked at $link"
+echo "Launcher linked at $link (pointer tool: $pointer_link)"
 echo "Settings: ~/Library/Application Support/QEmac/profiles.json (the first start copies $destination/profiles.json there)"
 if [ ! -x "$HOME/.local/polystrata-mc/bin/strata-vision" ] && [ ! -x /usr/local/polystrata-mc/bin/strata-vision ]; then
     echo "Note: PolyStrata-mc's strata-vision is not installed, so images are off. Install PolyStrata-mc to turn them on."
@@ -140,3 +143,5 @@ fi
 echo
 echo "ToshLLM: Settings > Engine > External, \"External llama-server path\" = $link"
 echo "A QEngine model folder runs on QEmac; every other model goes to strata-llama-server-mc or llama-server-mc."
+echo "ToshLLM's library lists GGUF files: give a QEngine folder a pointer GGUF it can list with"
+echo "  $pointer_link /path/to/Model-QEngine [--mmproj FILE]"

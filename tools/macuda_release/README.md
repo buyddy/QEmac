@@ -29,8 +29,9 @@ cd QEmac-<version>
 sh install.sh
 ```
 
-- As your user, it installs to `~/.local/qemac` and links `~/.local/bin/qemac-llama-server-mc`.
-- With `sudo`, it installs to `/usr/local/qemac` and links `/usr/local/bin/qemac-llama-server-mc`.
+- As your user, it installs to `~/.local/qemac` and links `~/.local/bin/qemac-llama-server-mc` and
+  `~/.local/bin/qemac-make-pointer`.
+- With `sudo`, it installs to `/usr/local/qemac` and links the same two in `/usr/local/bin`.
 - `QEMAC_INSTALL_DIR=/some/folder` picks another place. `PYTHON=/path/to/python3` picks the Python.
 - The server's Python environment is made inside the install folder (`venv`).
 
@@ -38,14 +39,23 @@ sh install.sh
 
 1. In ToshLLM, open Settings → Engine, choose **External**, and set **External llama-server path** to the launcher
    the installer printed (for example `/Users/<you>/.local/bin/qemac-llama-server-mc`).
-2. Pick the QEngine model folder and start the server as usual.
+2. ToshLLM's library lists GGUF files only, so give the QEngine folder a pointer, a small GGUF that stands for it:
+
+   ```sh
+   ~/.local/bin/qemac-make-pointer /path/to/Qwen4-35B-A3B-INT4-DenseINT8-QEngine --mmproj /path/to/model.mmproj.gguf
+   ```
+
+   It is written into the folder, named after it, and shows in ToshLLM with QEngine as its maker. `--mmproj` is the
+   vision projector to use (optional; without it, a `*mmproj*.gguf` in the folder is used if there is one). A projector
+   from elsewhere gets a link beside the pointer, so ToshLLM pairs it: the Vision badge and the model's settings.
+3. Pick the pointer in ToshLLM's library (it shows under the folder's name) and start the server as usual.
 
 From ToshLLM's command line the launcher takes only these; every other setting is ignored:
 
 | argument | meaning |
 |---|---|
-| `-m` / `--model` | the QEngine model folder (or any file in it) |
-| `--mmproj` | the vision projector; images are encoded on the Mac's GPU |
+| `-m` / `--model` | a QEngine pointer, the QEngine model folder, or any file in it |
+| `--mmproj` | the vision projector (default: the pointer's); images are encoded on the Mac's GPU |
 | `--host`, `--port` | where the server listens |
 | `-c` / `--ctx-size` | the context in tokens (`131072`, or `128K`); `0` or none: the profile's (215K, every expert in VRAM with drafting on) |
 
