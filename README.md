@@ -196,10 +196,37 @@ model in QEmac. For **External** mode, set **External llama-server path** to the
 installer, such as `/Users/yourname/.local/bin/qemac-llama-server-mc` or `/usr/local/bin/qemac-llama-server-mc`
 for a system-wide install.
 
+### What ToshLLM MC passes on
+
+ToshLLM MC starts the model with a llama-server command line. The QEmac launcher keeps only these parts of it:
+
+| ToshLLM MC sends | QEmac uses it as |
+|---|---|
+| `-m` (the pointer) | the model folder the pointer names |
+| `--mmproj` | the vision projector (when ToshLLM MC sends none, the projector paired with the pointer is used) |
+| `--host`, `--port` | where the server listens |
+| `-c` (the context setting, or a `-c` in the model's extra arguments, which comes later and wins) | the context; `0` or none: the profile's `max_ctx` (215K). Above about 216K with drafting on, some experts move to host memory and need a larger [pinned-memory quota](#pinned-memory-quota---client-dma-mib) |
+
+Everything else is ignored, including GPU layers (`-ngl`), threads (`-t`), flash attention (`-fa`), the KV cache types
+(`-ctk` / `-ctv`), the RAM cache (`--cache-ram`), **Concurrent requests** (`--parallel`), the default reply length
+(`-n`), and any API key. QEmac's own settings come from `~/Library/Application Support/QEmac/profiles.json` instead:
+its `env`, `args`, `max_ctx` and `reasoning_effort`
+([details](docs/macos.md#a-llama-server-command-line-toshllm)). Since the server has no API key, keep it on
+`127.0.0.1`.
+
+**One request at a time.** The profile sets `FLASH_MAX_SEQS=1`: the engine holds one conversation on the card, and
+other requests wait in a queue until it is done. ToshLLM MC's **Concurrent requests** setting is ignored for now.
+A conversation that leaves the card is kept in a host-RAM archive and resumes without re-reading its prompt, and each
+system prompt (each kind of agent) stays cached, so taking turns costs little. More slots would cut the context that
+fits on one 3090 with drafting (about 117 MB of VRAM each, and all conversations share one KV pool) for little gain,
+since drafting already keeps the card busy. They are worth trying with more than one card.
+
 ## Not yet
 
 - QEngine's other model engines have not been built or tried on macOS. Its Python server runs on the Qwen4-35B-A3B
   engine, with images encoded on the Mac's GPU through Metal (see [docs/macos.md](docs/macos.md#server)).
+- Concurrent requests: the standard setup serves one request at a time (`FLASH_MAX_SEQS=1`), and ToshLLM MC's
+  **Concurrent requests** setting does not change that. Several slots have not been measured on macOS.
 
 ## Credits and license
 
