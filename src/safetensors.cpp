@@ -113,11 +113,27 @@ long long meminfo_cached() {
     return kb < 0 ? -1 : kb * 1024;
 }
 
+// [macuda] macOS: MADV_DONTNEED is only a hint there and posix_fadvise does nothing (compat stub), so the model files'
+// pages stayed in the file cache after the load (15.7 GB on a Qwen4 server, still mapped). The kernel keeps file cache
+// down to vm.vm_page_filecache_min (11.5 GiB on a 64 GB Mac) and compresses / swaps program memory instead of going
+// below it, so pages nobody reads again pushed the KV archive, the n-gram table's neighbours and other apps out.
+// msync(MS_INVALIDATE) on the shared mapping drops the clean pages from the file cache itself (a later read faults
+// them back in from the file, same data). QE_MAC_INVALIDATE=0 keeps them.
+static void mac_invalidate(void* p, size_t n) {
+#ifdef __APPLE__
+    static const bool on = [] { const char* v = getenv("QE_MAC_INVALIDATE"); return !(v && v[0] == '0'); }();
+    if (on && n) msync(p, n, MS_INVALIDATE);
+#else
+    (void)p, (void)n;
+#endif
+}
+
 void drop_file_cache(const std::string& path, void* p, size_t n, PageOut* out) {
     const int fd = ::open(path.c_str(), O_RDONLY);
     const long long before = cached_bytes(fd, p, n);
     madvise(p, n, MADV_PAGEOUT);   // reclaims at once where allowed (unsupported before Linux 5.4: EINVAL, harmless)
     madvise(p, n, MADV_DONTNEED);  // unmaps the rest from this process (clean read-only shared mapping: no data lost)
+    mac_invalidate(p, n);
     if (fd >= 0) posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);  // drops the cached pages no process maps
     const long long after = cached_bytes(fd, p, n);
     if (fd >= 0) ::close(fd);
@@ -172,6 +188,7 @@ size_t SafeTensors::drop_prefix(const std::string& prefix, const std::vector<std
         const uintptr_t base = (uintptr_t)maps_[m].first;
         for (auto& [a, e] : mg) {
             madvise((void*)a, e - a, MADV_DONTNEED);  // (clean read-only shared mapping: no data lost)
+            mac_invalidate((void*)a, e - a);
             if (fd >= 0) posix_fadvise(fd, (off_t)(a - base), (off_t)(e - a), POSIX_FADV_DONTNEED);
             asked += e - a;
         }
