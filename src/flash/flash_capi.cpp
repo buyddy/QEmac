@@ -93,6 +93,23 @@ static char* read_host_copy(const std::string& path, size_t off, size_t n, int t
     return p;
 }
 
+// [macuda] FLASH_NGRAM_MLOCK=1 (the default): the copy is locked in RAM. Unlocked, macOS compresses and swaps its pages
+// out under memory pressure (the KV archive grows with the conversations), and every staged row of a decode step then
+// waits on a swap-in while the GPU spins in k_ngram_handoff: service time 75 us -> 17 ms mean, 1.3 s worst in a
+// 13-minute agent run, decode 250 -> ~10 tok/s, and at worst a step past the driver's 30 s wait, which ends the
+// process with cudaError_999. Locked, the pressure lands on memory read in bulk (the archive), not per token. A failed
+// lock (vm.user_wire_limit, RLIMIT_MEMLOCK) keeps the unlocked copy.
+static void lock_host_copy(char* p, size_t n) {
+    if (!env_int("FLASH_NGRAM_MLOCK", 1)) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (mlock(p, n) == 0)
+        fprintf(stderr, "[qflash] n-gram table locked in RAM (%.1f GB, %.1f s; FLASH_NGRAM_MLOCK=0: not locked)\n", n / 1e9,
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    else
+        fprintf(stderr, "[qflash] WARNING: the n-gram table (%.1f GB) could not be locked in RAM (%s): under memory pressure "
+                "its pages can be swapped out and decoding slows down\n", n / 1e9, strerror(errno));
+}
+
 namespace {
 std::vector<std::string> split(const std::string& s, char c) {
     std::vector<std::string> v;
@@ -4484,6 +4501,7 @@ void* qe_create(const char* model_dir, const char* devices, int max_t, const cha
             ram = fpath.empty() ? nullptr : read_host_copy(fpath, foff, hi - lo, 8);
             if (!ram) fprintf(stderr, "[qflash] FLASH_NGRAM_RAM: the n-gram table could not be read into host memory; read from "
                               "the page cache instead\n");
+            else lock_host_copy(ram, hi - lo);
             pinned = false;
             e->ng_pinned = false;
             e->ng_in_ram = ram != nullptr;

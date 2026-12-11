@@ -57,6 +57,9 @@ static char* load_host_file(const std::string& path, size_t off, size_t n, int t
     for (auto& x : th) x.join();
     ::close(fd);
     CHECK(!bad, "FLASH_NGRAM_RAM: read of %s failed", path.c_str());
+    // locked in RAM (FLASH_NGRAM_MLOCK=1, the default), as in flash_capi.cpp: swapped-out rows stall every decode step
+    if (env_int("FLASH_NGRAM_MLOCK", 1) && mlock(p, n) != 0)
+        fprintf(stderr, "flash_run: WARNING: the n-gram table (%.1f GB) could not be locked in RAM (%s)\n", n / 1e9, strerror(errno));
     return p;
 }
 static std::vector<std::string> split(const std::string& s, char c) {

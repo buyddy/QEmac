@@ -7749,6 +7749,7 @@ bool Worker::start_ngram_stage(const HostTables* ht, bool soft) {
         unsigned last = 0;
         double tsum = 0, tmax = 0;
         long long nreq = 0, nrows = 0;
+        int nslow = 0;
         using clk = std::chrono::steady_clock;
         auto busy = clk::now();
         unsigned spins = 0;
@@ -7769,7 +7770,7 @@ bool Worker::start_ngram_stage(const HostTables* ht, bool soft) {
             spins = 0;
             idle = false;
             __sync_synchronize();
-            const double t0 = slog ? std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() : 0;
+            const double t0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             const int n = *(volatile int*)&flags[2];
             for (int i = 0; i < n; i++) {
                 const long long r = ((volatile long long*)req)[i];
@@ -7780,6 +7781,10 @@ bool Worker::start_ngram_stage(const HostTables* ht, bool soft) {
             *(volatile unsigned*)&flags[1] = s2;
             last = s2;
             busy = std::chrono::steady_clock::now();
+            // (always on: a slow request is the GPU spinning in k_ngram_handoff; past 30 s the driver gives the card up)
+            if (const double dt1 = std::chrono::duration<double>(busy.time_since_epoch()).count() - t0; dt1 > 1.0 && nslow++ < 20)
+                fprintf(stderr, "[flash] WARNING: n-gram stage rank %d: %d rows took %.1f s (the GPU waits for them): host memory "
+                        "pressure? the table's pages were probably swapped out\n", rank, n, dt1);
             if (slog) {
                 const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - t0;
                 tsum += dt; tmax = std::max(tmax, dt); nreq++; nrows += n;
