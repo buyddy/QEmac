@@ -172,6 +172,56 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.intel-mac-cuda.fw-se
 ps -axo pid,args | grep [t]inygpu-fw-server    # shows the --client-dma-mib in use
 ~~~
 
+## Host RAM and the KV archive (`FLASH_KV_ARCHIVE_GB`)
+
+With drafting on, QEmac keeps two large things in the Mac's RAM:
+
+- **The n-gram table (20.8 GB).** The drafter reads a few rows of it for every token, and the GPU waits for them.
+  It is locked in RAM so macOS never swaps it out (`[qflash] n-gram table locked in RAM` at start). If its pages were
+  swapped out, every token would wait on the disk.
+- **The KV archive.** When a conversation leaves the card, its state goes to the archive. This happens when another
+  request needs the slot, for example an agent's title or summary call. When the conversation comes back, the state
+  is copied back instead of the whole prompt being read again: about a second instead of 15–30 s at 60K tokens.
+
+`FLASH_KV_ARCHIVE_GB` sets the most RAM the archive may use, in GB. The default asks for 48 GB and is cut down at
+start to what the RAM plan finds room for: 14.9 GB on a 64 GB Mac. Set it lower on a 64 GB Mac:
+
+- **The archive stores model state, not text.** That is about 20 KB per token, so 6 GB holds about 300K tokens,
+  more than one full 215K conversation.
+- **Short requests take a whole block.** The archive is kept in blocks of about 184 MB. A 200-token side request
+  takes as much room as a 4,000-token conversation. An agent session fills the default archive mostly with these
+  one-off requests, which are never resumed.
+- **A full archive pushes everything else out of RAM.** On a 64 GB Mac the server reaches about 52 GB with the
+  locked table and a full archive. macOS then swaps out the server's other memory and your apps. A smaller archive
+  leaves that room free.
+
+Set `FLASH_PREFIX_GB` together with it. That is a second budget, next to the archive, for the system prompts of the
+agents you use, so a new conversation from a known agent starts without reading its system prompt again. Its
+default is 8 GB, cut down with the archive (to 2.4 GB on a 64 GB Mac). If you set only `FLASH_KV_ARCHIVE_GB`, the
+plan no longer cuts it and it grows back to 8 GB, which takes most of the saving. 2 GB holds about three agents'
+system prompts of 20K tokens each.
+
+| your use | `FLASH_KV_ARCHIVE_GB` | `FLASH_PREFIX_GB` |
+|---|---|---|
+| one agent or chat at a time, 64 GB Mac (recommended: 8 GB instead of 17.3) | `6` | `2` |
+| switching between two long conversations near 215K | `8` | `2` |
+| 128 GB Mac or more | leave unset (the default) | leave unset |
+| no archive: every resumed conversation is read again from the start | `0` | (off with the archive) |
+
+To set them, add them to the `env` of your profile in `~/Library/Application Support/QEmac/profiles.json` and restart
+the server:
+
+~~~json
+"env": {
+  "FLASH_KV_ARCHIVE_GB": "6",
+  "FLASH_PREFIX_GB": "2"
+}
+~~~
+
+At start, the server prints the sizes it uses: `[qflash] ... archive: 6.0 GB host budget, ... pinned system prefixes 2.0 GB`. When the archive is full,
+the oldest and least important conversation is dropped (`archive: lost conversation ...`). That conversation is
+read again in full if it is ever resumed.
+
 ## Create a pointer GGUF (ToshLLM MC)
 
 The ToshLLM MC library lists `.gguf` files, and a QEngine model is a folder of safetensors files. A pointer is a small GGUF
