@@ -9,8 +9,8 @@ QEmac links these libraries in place of NVIDIA's CUDA runtime:
 They talk to the card through intel-mac-cuda's kernel extension and its firmware server, `tinygpu-fw-server`. Both
 must be installed first; see [docs/macos.md](../../docs/macos.md).
 
-**Source:** <https://github.com/buyddy/intel-mac-cuda>, branch `main`, at commit `229f4f0`
-("cuda-shim + fw-server: several CUDA devices in one process; host memory shared between cards"). Copied unchanged, in the same layout as
+**Source:** <https://github.com/buyddy/intel-mac-cuda>, branch `main`, at commit `fb3d8d6`
+("macuda shim: reserve the card address window in host memory"). Copied unchanged, in the same layout as
 there, so the shim's relative includes work as they are:
 
 - `vendor/macuda/`: only the files git tracks there
